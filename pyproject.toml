@@ -1,0 +1,20 @@
+[project]
+name = "foxreach-cli"
+version = "0.1.0"
+description = "CLI for the FoxReach cold email outreach API"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "FoxReach", email = "dev@foxreach.io" }]
+dependencies = [
+    "click>=8.0",
+    "rich>=13.0",
+    "foxreach>=0.1.0",
+]
+
+[project.scripts]
+foxreach = "foxreach_cli.main:cli"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
