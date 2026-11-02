@@ -77,12 +77,13 @@ def inbox_list(
 
 @inbox.command("get")
 @click.argument("reply_id")
+@click.option("--mark-read", is_flag=True, default=False, help="Also mark the thread as read")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def inbox_get(reply_id: str, as_json: bool) -> None:
-    """Get a thread by ID."""
+def inbox_get(reply_id: str, mark_read: bool, as_json: bool) -> None:
+    """Get a thread by ID. Does not mark it read unless --mark-read is passed."""
     client = get_client()
     try:
-        thread = client.inbox.get(reply_id)
+        thread = client.inbox.get(reply_id, mark_read=mark_read)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -121,3 +122,122 @@ def inbox_update(reply_id: str, read: Optional[bool], starred: Optional[bool], c
         print_json(thread)
     else:
         print_success(f"Thread updated: {reply_id}")
+
+
+@inbox.command("delete")
+@click.argument("reply_id")
+@click.confirmation_option(prompt="Are you sure you want to delete this thread?")
+def inbox_delete(reply_id: str) -> None:
+    """Delete an inbox thread. Requires write scope."""
+    client = get_client()
+    try:
+        client.inbox.delete(reply_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_success(f"Thread deleted: {reply_id}")
+
+
+@inbox.command("conversation")
+@click.argument("reply_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def inbox_conversation(reply_id: str, as_json: bool) -> None:
+    """Get the full conversation thread for a reply."""
+    client = get_client()
+    try:
+        result = client.inbox.get_conversation(reply_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json(result)
+        return
+
+    messages = result.get("messages", [])
+    if not messages:
+        click.echo("No messages in this conversation.")
+        return
+
+    for msg in messages:
+        direction = msg.get("direction", "?")
+        ts = msg.get("timestamp", "")[:19] if msg.get("timestamp") else "\u2014"
+        from_email = msg.get("from_email", msg.get("fromEmail", ""))
+        subject = msg.get("subject", "")
+        click.echo(f"  [{direction:>8}] {ts}  {from_email}  {subject}")
+
+
+@inbox.command("reply")
+@click.argument("reply_id")
+@click.option("--body", required=True, help="Reply body text")
+@click.option("--subject", default=None, help="Override subject line")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def inbox_reply(reply_id: str, body: str, subject: Optional[str], as_json: bool) -> None:
+    """Send a reply to an inbox thread."""
+    client = get_client()
+    try:
+        result = client.inbox.send_reply(reply_id, body, subject=subject)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json(result)
+    else:
+        print_success(f"Reply sent (message ID: {result.get('message_id', result.get('messageId', 'unknown'))})")
+
+
+@inbox.command("stats")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def inbox_stats(as_json: bool) -> None:
+    """Get inbox statistics."""
+    client = get_client()
+    try:
+        result = client.inbox.stats()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json(result)
+        return
+
+    click.echo(f"  Total:          {result.get('total', 0)}")
+    click.echo(f"  Unread:         {result.get('unread', 0)}")
+    click.echo(f"  Interested:     {result.get('interested', 0)}")
+    click.echo(f"  Not Interested: {result.get('not_interested', result.get('notInterested', 0))}")
+    click.echo(f"  Out of Office:  {result.get('out_of_office', result.get('outOfOffice', 0))}")
+    click.echo(f"  Uncategorized:  {result.get('uncategorized', 0)}")
+    click.echo(f"  Total Sent:     {result.get('total_sent', result.get('totalSent', 0))}")
+
+
+@inbox.command("categorize-stats")
+@click.option("--campaign", "campaign_id", help="Scope to one campaign")
+@click.option("--step", "sequence_step", type=int, help="Scope to one sequence step")
+@click.option("--variant", "variant_id", help="Scope to one variant")
+@click.option(
+    "--group-by",
+    type=click.Choice(["variant", "step", "day"]),
+    help="Bucket counts by variant / step / day",
+)
+@click.option("--from", "from_date", help="ISO 8601 date (UTC)")
+@click.option("--to", "to_date", help="ISO 8601 date (UTC)")
+@click.option("--json", "as_json", is_flag=True, default=True, help="JSON output (default)")
+def inbox_categorize_stats(
+    campaign_id, sequence_step, variant_id, group_by, from_date, to_date, as_json
+):
+    """Per-variant/step/day reply categorization stats. Used by the cold.md autoresearch loop."""
+    client = get_client()
+    try:
+        result = client.inbox.categorize_stats(
+            campaign_id=campaign_id,
+            sequence_step=sequence_step,
+            variant_id=variant_id,
+            group_by=group_by,
+            from_date=from_date,
+            to_date=to_date,
+        )
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)

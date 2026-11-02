@@ -33,6 +33,7 @@ export FOXREACH_BASE_URL=https://api.foxreach.io/api/v1  # optional
 ```bash
 foxreach leads list
 foxreach leads list --search "jane" --status active
+foxreach leads list --email jane@example.com   # exact, case-insensitive match
 foxreach leads get cld_abc123
 foxreach leads create --email jane@example.com --first-name Jane --company "Acme"
 foxreach leads update cld_abc123 --company "New Corp"
@@ -86,7 +87,8 @@ foxreach accounts delete acc_abc123
 ```bash
 foxreach inbox list
 foxreach inbox list --unread --category interested
-foxreach inbox get rpl_abc123
+foxreach inbox get rpl_abc123              # does not mark the thread read
+foxreach inbox get rpl_abc123 --mark-read  # marks it read
 foxreach inbox update rpl_abc123 --read --category qualified
 ```
 

@@ -70,6 +70,12 @@ from .commands.templates import templates
 from .commands.accounts import accounts
 from .commands.inbox import inbox
 from .commands.analytics import analytics
+from .commands.webhooks import webhooks
+from .commands.verification import verification
+from .commands.warmup import warmup
+from .commands.lead_finder import lead_finder
+from .commands.managed_inboxes import managed_inboxes
+from .commands.tracking_domains import tracking_domains
 
 cli.add_command(leads)
 cli.add_command(campaigns)
@@ -78,6 +84,12 @@ cli.add_command(templates)
 cli.add_command(accounts)
 cli.add_command(inbox)
 cli.add_command(analytics)
+cli.add_command(webhooks)
+cli.add_command(verification)
+cli.add_command(warmup)
+cli.add_command(lead_finder)
+cli.add_command(managed_inboxes)
+cli.add_command(tracking_domains)
 
 
 def main() -> None:

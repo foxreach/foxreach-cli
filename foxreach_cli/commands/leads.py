@@ -12,6 +12,9 @@ from ..client_factory import get_client
 from ..output import print_detail, print_error, print_json, print_meta, print_success, print_table
 
 
+LEAD_PROVIDERS = ["google", "microsoft", "zoho", "yahoo", "godaddy", "other", "gateway", "unresolved"]
+
+
 @click.group()
 def leads() -> None:
     """Manage leads."""
@@ -19,15 +22,17 @@ def leads() -> None:
 
 @leads.command("list")
 @click.option("--search", default=None, help="Search by email, name, or company")
+@click.option("--email", default=None, help="Exact email match (case-insensitive)")
 @click.option("--status", default=None, type=click.Choice(["active", "bounced", "unsubscribed", "replied"]))
+@click.option("--provider", default=None, type=click.Choice(LEAD_PROVIDERS), help="Recipient mail provider. gateway = behind a security gateway, unresolved = not checked yet")
 @click.option("--page", default=1, type=int, help="Page number")
 @click.option("--limit", default=50, type=int, help="Results per page")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_list(search: Optional[str], status: Optional[str], page: int, limit: int, as_json: bool) -> None:
+def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], page: int, limit: int, as_json: bool) -> None:
     """List leads."""
     client = get_client()
     try:
-        result = client.leads.list(page=page, page_size=limit, search=search, status=status)
+        result = client.leads.list(page=page, page_size=limit, search=search, status=status, email=email, provider=provider)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -46,6 +51,38 @@ def leads_list(search: Optional[str], status: Optional[str], page: int, limit: i
         {"ID": "id", "Email": "email", "First Name": "first_name", "Last Name": "last_name", "Company": "company", "Status": "status"},
     )
     print_meta(result.meta)
+
+
+@leads.command("providers")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_providers(as_json: bool) -> None:
+    """Show how your leads split across recipient mail providers."""
+    client = get_client()
+    try:
+        result = client.leads.providers()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(result)
+        return
+    summary = result.get("data", {}) if isinstance(result, dict) else {}
+    counts = summary.get("counts", {})
+    rows = [
+        {"provider": name, "leads": counts.get(key, 0)}
+        for name, key in (
+            ("Google", "google"),
+            ("Microsoft", "microsoft"),
+            ("Zoho", "zoho"),
+            ("Yahoo", "yahoo"),
+            ("GoDaddy", "godaddy"),
+            ("Other", "other"),
+            ("Not checked yet", "unresolved"),
+        )
+    ]
+    print_table(rows, ["Provider", "Leads"], {"Provider": lambda r: r["provider"], "Leads": lambda r: r["leads"]})
+    click.echo(f"{summary.get('gateway', 0)} behind a security gateway (also counted above)")
+    click.echo(f"{summary.get('total', 0)} leads, {summary.get('resolved_pct', summary.get('resolvedPct', 0))}% checked")
 
 
 @leads.command("get")
@@ -71,6 +108,18 @@ def leads_get(lead_id: str, as_json: bool) -> None:
     ])
 
 
+def _parse_custom(pairs) -> dict:
+    """--custom KEY=VALUE options -> {KEY: VALUE}. Exits on a malformed pair."""
+    out: dict = {}
+    for pair in pairs or ():
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            print_error(f"--custom expects KEY=VALUE, got: {pair!r}")
+            sys.exit(1)
+        out[key.strip()] = value
+    return out
+
+
 @leads.command("create")
 @click.option("--email", required=True, help="Lead email address")
 @click.option("--first-name", default=None, help="First name")
@@ -81,6 +130,7 @@ def leads_get(lead_id: str, as_json: bool) -> None:
 @click.option("--linkedin", default=None, help="LinkedIn URL")
 @click.option("--website", default=None, help="Website URL")
 @click.option("--notes", default=None, help="Notes")
+@click.option("--custom", "custom", multiple=True, metavar="KEY=VALUE", help="Custom field, repeatable, e.g. --custom p234=Q3")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def leads_create(
     email: str,
@@ -92,9 +142,11 @@ def leads_create(
     linkedin: Optional[str],
     website: Optional[str],
     notes: Optional[str],
+    custom: tuple,
     as_json: bool,
 ) -> None:
     """Create a new lead."""
+    custom_fields = _parse_custom(custom) or None
     client = get_client()
     try:
         lead = client.leads.create(LeadCreate(
@@ -107,6 +159,7 @@ def leads_create(
             linkedin_url=linkedin,
             website=website,
             notes=notes,
+            custom_fields=custom_fields,
         ))
     except FoxReachError as e:
         print_error(str(e))
@@ -128,6 +181,8 @@ def leads_create(
 @click.option("--linkedin", default=None, help="LinkedIn URL")
 @click.option("--website", default=None, help="Website URL")
 @click.option("--notes", default=None, help="Notes")
+@click.option("--custom", "custom", multiple=True, metavar="KEY=VALUE", help="Set a custom field, repeatable. Other custom fields are kept.")
+@click.option("--unset-custom", "unset_custom", multiple=True, metavar="KEY", help="Remove a custom field, repeatable")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def leads_update(
     lead_id: str,
@@ -139,11 +194,23 @@ def leads_update(
     linkedin: Optional[str],
     website: Optional[str],
     notes: Optional[str],
+    custom: tuple,
+    unset_custom: tuple,
     as_json: bool,
 ) -> None:
     """Update a lead."""
+    to_set = _parse_custom(custom)
     client = get_client()
+    custom_fields = None
     try:
+        if to_set or unset_custom:
+            # The API replaces customFields as a whole, so start from the
+            # lead's current fields and change only the named ones.
+            current = client.leads.get(lead_id)
+            custom_fields = dict(getattr(current, "custom_fields", None) or {})
+            custom_fields.update(to_set)
+            for key in unset_custom:
+                custom_fields.pop(key, None)
         lead = client.leads.update(lead_id, LeadUpdate(
             first_name=first_name,
             last_name=last_name,
@@ -153,6 +220,7 @@ def leads_update(
             linkedin_url=linkedin,
             website=website,
             notes=notes,
+            custom_fields=custom_fields,
         ))
     except FoxReachError as e:
         print_error(str(e))
@@ -176,3 +244,109 @@ def leads_delete(lead_id: str) -> None:
         print_error(str(e))
         sys.exit(1)
     print_success(f"Lead deleted: {lead_id}")
+
+
+@leads.command("activity")
+@click.argument("lead_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_activity(lead_id: str, as_json: bool) -> None:
+    """Get activity timeline for a lead."""
+    client = get_client()
+    try:
+        result = client.leads.activity(lead_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json(result)
+        return
+
+    activities = result.get("activities", [])
+    if not activities:
+        click.echo("No activity found for this lead.")
+        return
+
+    for a in activities:
+        ts = a.get("timestamp", "")[:19] if a.get("timestamp") else "\u2014"
+        atype = a.get("type", "unknown")
+        subject = a.get("subject", "")
+        campaign = a.get("campaign_name", a.get("campaignName", ""))
+        click.echo(f"  {ts}  {atype:<16}  {subject[:50]:<50}  {campaign}")
+
+
+@leads.command("tags")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_tags(as_json: bool) -> None:
+    """List all tags used across leads."""
+    client = get_client()
+    try:
+        tags = client.leads.list_tags()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json([{"name": t.name, "count": t.count} for t in tags])
+        return
+
+    if not tags:
+        click.echo("No tags found.")
+        return
+
+    print_table(tags, ["Name", "Count"], {"Name": "name", "Count": "count"})
+
+
+@leads.command("import")
+@click.option("--file", "file_path", required=True, type=click.Path(exists=True), help="Path to CSV file")
+@click.option("--mapping", required=True, help='JSON mapping of CSV columns to lead fields, e.g. {"Email": "email", "z123": "custom:p234"}. "custom:<name>" saves the column as a custom field with that name.')
+@click.option("--json", "as_json", is_flag=True, default=True, help="Output as JSON (default)")
+def leads_import(file_path: str, mapping: str, as_json: bool) -> None:
+    """Bulk import leads from a CSV file. Requires write scope."""
+    import csv
+    import json as _json
+    from foxreach import LeadCreate
+    client = get_client()
+    try:
+        col_map = _json.loads(mapping)
+    except _json.JSONDecodeError as e:
+        print_error(f"Invalid JSON in --mapping: {e}")
+        sys.exit(1)
+
+    lead_objects = []
+    try:
+        with open(file_path, newline="", encoding="utf-8") as f:
+            reader = csv.DictReader(f)
+            for row in reader:
+                kwargs: dict = {}
+                custom: dict = {}
+                for csv_col, sdk_field in col_map.items():
+                    if csv_col in row and row[csv_col]:
+                        if str(sdk_field).startswith("custom:"):
+                            custom[sdk_field[len("custom:"):].strip()] = row[csv_col]
+                        else:
+                            kwargs[sdk_field] = row[csv_col]
+                if custom:
+                    kwargs["custom_fields"] = custom
+                if "email" not in kwargs:
+                    continue
+                lead_objects.append(LeadCreate(**kwargs))
+    except Exception as e:
+        print_error(f"Error reading CSV: {e}")
+        sys.exit(1)
+
+    if not lead_objects:
+        print_error("No valid rows with an email column found in CSV.")
+        sys.exit(1)
+
+    try:
+        result = client.leads.bulk_import(lead_objects)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json({
+        "created": result.created,
+        "restored": result.restored,
+        "duplicates": result.duplicates,
+        "errors": result.errors,
+    })

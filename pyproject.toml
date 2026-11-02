@@ -1,6 +1,6 @@
 [project]
 name = "foxreach-cli"
-version = "0.1.0"
+version = "0.5.0"
 description = "CLI for the FoxReach cold email outreach API"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -23,14 +23,20 @@ classifiers = [
 dependencies = [
     "click>=8.0",
     "rich>=13.0",
-    "foxreach>=0.1.0",
+    "foxreach>=0.5.0",
 ]
 
 [project.urls]
 Homepage = "https://foxreach.io"
-Documentation = "https://docs.foxreach.io/sdks/cli"
+Documentation = "https://www.foxreach.io/docs/sdks/cli"
 Repository = "https://github.com/foxreach/foxreach-cli"
-Changelog = "https://docs.foxreach.io/changelog"
+Changelog = "https://www.foxreach.io/docs/changelog"
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0",
+    "respx>=0.20",
+]
 
 [project.scripts]
 foxreach = "foxreach_cli.main:cli"

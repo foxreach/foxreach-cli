@@ -39,34 +39,34 @@ def sequences_list(campaign: str, as_json: bool) -> None:
 
     print_table(
         items,
-        ["ID", "Step", "Subject", "Delay Days", "Type"],
-        {"ID": "id", "Step": "step_number", "Subject": "subject", "Delay Days": "delay_days", "Type": "template_type"},
+        ["ID", "Step", "Name", "Subject", "Delay Days"],
+        {"ID": "id", "Step": "step_number", "Name": "name", "Subject": "subject", "Delay Days": "delay_days"},
     )
 
 
 @sequences.command("create")
 @click.option("--campaign", required=True, help="Campaign ID")
 @click.option("--body", required=True, help="Email body (supports {{variables}})")
-@click.option("--subject", default=None, help="Email subject")
+@click.option("--subject", required=True, help="Email subject")
+@click.option("--name", default=None, help="Step name")
 @click.option("--delay-days", default=1, type=int, help="Days to wait before sending")
-@click.option("--step", default=None, type=int, help="Step number")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def sequences_create(
     campaign: str,
     body: str,
-    subject: Optional[str],
+    subject: str,
+    name: Optional[str],
     delay_days: int,
-    step: Optional[int],
     as_json: bool,
 ) -> None:
-    """Add a sequence step to a campaign."""
+    """Add a sequence step to a campaign. The server assigns the step number."""
     client = get_client()
     try:
         seq = client.campaigns.sequences.create(campaign, SequenceCreate(
             body=body,
             subject=subject,
+            name=name,
             delay_days=delay_days,
-            step_number=step,
         ))
     except FoxReachError as e:
         print_error(str(e))

@@ -40,8 +40,8 @@ def templates_list(page: int, limit: int, as_json: bool) -> None:
 
     print_table(
         result.data,
-        ["ID", "Name", "Subject", "Type", "Created At"],
-        {"ID": "id", "Name": "name", "Subject": "subject", "Type": "template_type", "Created At": "created_at"},
+        ["ID", "Name", "Subject", "Category", "Created At"],
+        {"ID": "id", "Name": "name", "Subject": "subject", "Category": "category", "Created At": "created_at"},
     )
     print_meta(result.meta)
 
@@ -63,7 +63,7 @@ def templates_get(template_id: str, as_json: bool) -> None:
         return
 
     print_detail(template, [
-        "id", "name", "subject", "body", "template_type",
+        "id", "name", "subject", "body", "category",
         "send_as_html", "created_at", "updated_at",
     ])
 
@@ -72,9 +72,10 @@ def templates_get(template_id: str, as_json: bool) -> None:
 @click.option("--name", required=True, help="Template name")
 @click.option("--body", required=True, help="Email body (supports {{variables}})")
 @click.option("--subject", default=None, help="Email subject")
+@click.option("--category", default=None, help="Template category, e.g. email or reply_macro (server default: email)")
 @click.option("--html", is_flag=True, help="Send as HTML")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def templates_create(name: str, body: str, subject: Optional[str], html: bool, as_json: bool) -> None:
+def templates_create(name: str, body: str, subject: Optional[str], category: Optional[str], html: bool, as_json: bool) -> None:
     """Create a new template."""
     client = get_client()
     try:
@@ -82,6 +83,7 @@ def templates_create(name: str, body: str, subject: Optional[str], html: bool, a
             name=name,
             body=body,
             subject=subject,
+            category=category,
             send_as_html=html,
         ))
     except FoxReachError as e:
@@ -99,8 +101,9 @@ def templates_create(name: str, body: str, subject: Optional[str], html: bool, a
 @click.option("--name", default=None, help="Template name")
 @click.option("--body", default=None, help="Email body")
 @click.option("--subject", default=None, help="Email subject")
+@click.option("--category", default=None, help="Template category, e.g. email or reply_macro")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def templates_update(template_id: str, name: Optional[str], body: Optional[str], subject: Optional[str], as_json: bool) -> None:
+def templates_update(template_id: str, name: Optional[str], body: Optional[str], subject: Optional[str], category: Optional[str], as_json: bool) -> None:
     """Update a template."""
     client = get_client()
     try:
@@ -108,6 +111,7 @@ def templates_update(template_id: str, name: Optional[str], body: Optional[str],
             name=name,
             body=body,
             subject=subject,
+            category=category,
         ))
     except FoxReachError as e:
         print_error(str(e))
