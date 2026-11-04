@@ -67,3 +67,111 @@ def analytics_campaign(campaign_id: str, as_json: bool) -> None:
             ["Date", "Sent", "Delivered", "Bounced", "Replied", "Opened"],
             {"Date": "date", "Sent": "sent", "Delivered": "delivered", "Bounced": "bounced", "Replied": "replied", "Opened": "opened"},
         )
+
+
+@analytics.command("account")
+@click.argument("account_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_account(account_id, as_json: bool) -> None:
+    """Sends, rates, health score and the last 14 days of sends for one email account. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.account(account_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@analytics.command("report")
+@click.option("--start", "start", default=None)
+@click.option("--end", "end", default=None)
+@click.option("--campaign-ids", "campaign_ids", default=None)
+@click.option("--account-ids", "account_ids", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_report(start, end, campaign_ids, account_ids, as_json: bool) -> None:
+    """Totals and daily, campaign, step and inbox breakdowns for a date range (up to 365 days). Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.report(start=start, end=end, campaign_ids=campaign_ids, account_ids=account_ids)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@analytics.command("export-report")
+@click.option("--type", "type", default=None)
+@click.option("--start", "start", default=None)
+@click.option("--end", "end", default=None)
+@click.option("--campaign-ids", "campaign_ids", default=None)
+@click.option("--account-ids", "account_ids", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_export_report(type, start, end, campaign_ids, account_ids, as_json: bool) -> None:
+    """Download a report as CSV text (type summary, daily, campaigns, steps, accounts or activity). Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.export_report(type=type, start=start, end=end, campaign_ids=campaign_ids, account_ids=account_ids)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    click.echo(result)
+
+
+@analytics.command("leaderboard")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_leaderboard(as_json: bool) -> None:
+    """The five campaigns with the most replies. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.leaderboard()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@analytics.command("activity")
+@click.option("--limit", "limit", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_activity(limit, as_json: bool) -> None:
+    """The latest sent emails and replies, 1 to 100. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.activity(limit=limit)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@analytics.command("campaign-daily")
+@click.argument("campaign_id")
+@click.option("--start", "start", default=None)
+@click.option("--end", "end", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_campaign_daily(campaign_id, start, end, as_json: bool) -> None:
+    """One campaign's day-by-day sends and replies, counted by the Reports rules. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.campaign_daily(campaign_id, start=start, end=end)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@analytics.command("campaign-steps")
+@click.argument("campaign_id")
+@click.option("--start", "start", default=None)
+@click.option("--end", "end", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_campaign_steps(campaign_id, start, end, as_json: bool) -> None:
+    """One campaign's results per step and variant, counted by the Reports rules. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.analytics.campaign_steps(campaign_id, start=start, end=end)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)

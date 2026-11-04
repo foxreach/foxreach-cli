@@ -149,3 +149,78 @@ def warmup_tags(as_json: bool) -> None:
         return
 
     print_table(tags, ["ID", "Name", "Color"], {"ID": "id", "Name": "name", "Color": "color"})
+
+
+@warmup.command("create-tag")
+@click.argument("name")
+@click.option("--color", "color", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def warmup_create_tag(name, color, as_json: bool) -> None:
+    """Create a warmup pool tag. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.warmup.create_tag(name, color=color)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@warmup.command("update-tag")
+@click.argument("tag_id")
+@click.option("--name", "name", default=None)
+@click.option("--color", "color", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def warmup_update_tag(tag_id, name, color, as_json: bool) -> None:
+    """Rename or recolor a warmup pool tag. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.warmup.update_tag(tag_id, name=name, color=color)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@warmup.command("delete-tag")
+@click.argument("tag_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def warmup_delete_tag(tag_id, as_json: bool) -> None:
+    """Delete a warmup pool tag; it comes off every account. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.warmup.delete_tag(tag_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@warmup.command("assign-tag")
+@click.argument("account_id")
+@click.argument("tag_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def warmup_assign_tag(account_id, tag_id, as_json: bool) -> None:
+    """Put a tag on an email account. Safe to repeat. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.warmup.assign_tag(account_id, tag_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@warmup.command("unassign-tag")
+@click.argument("account_id")
+@click.argument("tag_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def warmup_unassign_tag(account_id, tag_id, as_json: bool) -> None:
+    """Take a tag off an email account. Safe to repeat. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.warmup.unassign_tag(account_id, tag_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)

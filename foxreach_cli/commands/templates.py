@@ -135,3 +135,47 @@ def templates_delete(template_id: str) -> None:
         print_error(str(e))
         sys.exit(1)
     print_success(f"Template deleted: {template_id}")
+
+
+@templates.command("publish")
+@click.argument("template_id")
+@click.argument("share_description")
+@click.argument("share_category")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def templates_publish(template_id, share_description, share_category, as_json: bool) -> None:
+    """Publish a template: readable by anyone with its share link at once, listed in the gallery after approval. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.templates.publish(template_id, share_description, share_category)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@templates.command("unpublish")
+@click.argument("template_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def templates_unpublish(template_id, as_json: bool) -> None:
+    """Stop sharing a template and invalidate its link. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.templates.unpublish(template_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@templates.command("clone")
+@click.argument("slug")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def templates_clone(slug, as_json: bool) -> None:
+    """Copy a gallery template into this workspace. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.templates.clone(slug)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)

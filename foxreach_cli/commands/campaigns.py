@@ -337,3 +337,182 @@ def campaigns_esp_mix(campaign_id: str, as_json: bool) -> None:
     total = mix.get("total_leads", mix.get("totalLeads", 0))
     pct = mix.get("resolved_pct", mix.get("resolvedPct", 0))
     click.echo(f"{total} leads, {pct}% looked up")
+
+
+def _run(call):
+    try:
+        return call()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+
+@campaigns.command("duplicate")
+@click.argument("campaign_id")
+def campaigns_duplicate(campaign_id: str) -> None:
+    """Copy a campaign (settings, steps, variants, accounts; no leads) into a new draft."""
+    copy = _run(lambda: get_client().campaigns.duplicate(campaign_id))
+    print_success(f"Created draft: {copy.name} ({copy.id})")
+
+
+@campaigns.command("share")
+@click.argument("campaign_id")
+@click.option("--off", is_flag=True, help="Turn the public report page off instead")
+def campaigns_share(campaign_id: str, off: bool) -> None:
+    """Turn the public report page on (name, totals and rates only) or off."""
+    client = get_client()
+    if off:
+        _run(lambda: client.campaigns.unshare(campaign_id))
+        print_success("Sharing is off. The old link no longer works.")
+        return
+    result = _run(lambda: client.campaigns.share(campaign_id))
+    click.echo(result.get("share_url", ""))
+
+
+@campaigns.command("preview")
+@click.argument("campaign_id")
+@click.option("--subject", required=True)
+@click.option("--body", required=True)
+@click.option("--lead-id", default=None, help="Fill merge tags from this lead")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_preview(campaign_id: str, subject: str, body: str, lead_id: Optional[str], as_json: bool) -> None:
+    """Render a subject and body with spin syntax and merge tags filled in. Sends nothing."""
+    result = _run(lambda: get_client().campaigns.preview(campaign_id, subject, body, lead_id=lead_id))
+    if as_json:
+        print_json(result)
+        return
+    click.echo(f"Subject: {result.get('subject', '')}\n\n{result.get('body', '')}")
+
+
+@campaigns.command("test-email")
+@click.argument("campaign_id")
+@click.option("--to", "to_email", required=True, help="Recipient. A real email is sent to this address")
+@click.option("--account-id", required=True, help="A sending account assigned to the campaign")
+@click.option("--subject", required=True)
+@click.option("--body", required=True)
+@click.option("--html", "is_html", is_flag=True, help="Send as HTML")
+@click.option("--lead-id", default=None)
+@click.option("--yes", is_flag=True, help="Skip the confirmation")
+def campaigns_test_email(
+    campaign_id: str, to_email: str, account_id: str, subject: str, body: str, is_html: bool,
+    lead_id: Optional[str], yes: bool,
+) -> None:
+    """Send one REAL email through a campaign account. Counts against sending limits."""
+    if not yes:
+        click.confirm(f"Send a real email to {to_email}? It counts against your sending limits.", abort=True)
+    result = _run(lambda: get_client().campaigns.send_test_email(
+        campaign_id, to_email=to_email, account_id=account_id, subject=subject, body=body,
+        is_html=is_html, lead_id=lead_id,
+    ))
+    if result.get("success"):
+        print_success(f"Sent ({result.get('message_id')})")
+    else:
+        print_error(f"Not delivered: {result.get('error')}")
+        sys.exit(1)
+
+
+@campaigns.command("bulk-remove-leads")
+@click.argument("campaign_id")
+@click.option("--lead-ids", required=True, help="Comma-separated lead IDs (up to 5,000)")
+@click.option("--yes", is_flag=True, help="Skip the confirmation")
+def campaigns_bulk_remove_leads(campaign_id: str, lead_ids: str, yes: bool) -> None:
+    """Remove leads from a campaign that is not active. They stay in the lead list."""
+    ids = [i.strip() for i in lead_ids.split(",") if i.strip()]
+    if not yes:
+        click.confirm(f"Remove up to {len(ids)} leads from campaign {campaign_id}?", abort=True)
+    result = _run(lambda: get_client().campaigns.bulk_remove_leads(campaign_id, ids))
+    print_success(f"Removed {result.get('removed', 0)} leads")
+
+
+@campaigns.command("activity")
+@click.argument("campaign_id")
+@click.option("--type", "event_type", default=None, help="Comma-separated: sent, reply, open, bounce, click, error")
+@click.option("--account-id", default=None)
+@click.option("--step", default=None, help="Comma-separated step numbers")
+@click.option("--search", default=None)
+@click.option("--page", default=1, show_default=True)
+@click.option("--limit", default=50, show_default=True)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_activity(
+    campaign_id: str, event_type: Optional[str], account_id: Optional[str], step: Optional[str],
+    search: Optional[str], page: int, limit: int, as_json: bool,
+) -> None:
+    """Recent sends, opens, replies and bounces for a campaign."""
+    result = _run(lambda: get_client().campaigns.activity(
+        campaign_id, type=event_type, account_id=account_id, step=step, search=search, page=page, page_size=limit,
+    ))
+    if as_json:
+        print_json(result)
+        return
+    items = result.get("items", [])
+    if not items:
+        click.echo("No activity found.")
+        return
+    print_table(
+        items, ["Time", "Type", "Lead", "Step", "Subject"],
+        {"Time": lambda r: r.get("timestamp"), "Type": lambda r: r.get("type"),
+         "Lead": lambda r: (r.get("lead") or {}).get("email"), "Step": lambda r: r.get("sequence_step"),
+         "Subject": lambda r: r.get("subject")},
+    )
+    click.echo(f"{result.get('total', 0)} events, page {result.get('page', page)}")
+
+
+@campaigns.command("cohorts")
+@click.argument("campaign_id")
+@click.option("--days", default=30, show_default=True, help="1 to 90")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_cohorts(campaign_id: str, days: int, as_json: bool) -> None:
+    """Sent, opened, replied and bounced per UTC day."""
+    rows = _run(lambda: get_client().campaigns.cohorts(campaign_id, days=days))
+    if as_json:
+        print_json(rows)
+        return
+    if not rows:
+        click.echo("No sends in this period.")
+        return
+    print_table(
+        rows, ["Date", "Sent", "Opened", "Replied", "Bounced"],
+        {col: (lambda r, k=k: r.get(k)) for col, k in (("Date", "date"), ("Sent", "sent"), ("Opened", "opened"), ("Replied", "replied"), ("Bounced", "bounced"))},
+    )
+
+
+@campaigns.command("cohort-detail")
+@click.argument("campaign_id")
+@click.argument("date")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_cohort_detail(campaign_id: str, date: str, as_json: bool) -> None:
+    """Emails and replies of one UTC day (YYYY-MM-DD). Each side is cut at 200 rows."""
+    detail = _run(lambda: get_client().campaigns.cohort_detail(campaign_id, date))
+    if as_json:
+        print_json(detail)
+        return
+    rows = (detail or {}).get("emails") or []
+    if not rows:
+        click.echo(f"No emails or replies on {date}.")
+        return
+    print_table(
+        rows, ["Time", "Type", "Lead", "Step", "Status", "Subject"],
+        {col: (lambda r, k=k: r.get(k)) for col, k in (
+            ("Time", "created_at"), ("Type", "type"), ("Lead", "lead_email"), ("Step", "sequence_step"),
+            ("Status", "status"), ("Subject", "subject"),
+        )},
+    )
+
+
+@campaigns.command("lead-emails")
+@click.argument("campaign_id")
+@click.argument("lead_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_lead_emails(campaign_id: str, lead_id: str, as_json: bool) -> None:
+    """The newest 20 emails and replies for one lead in a campaign."""
+    rows = _run(lambda: get_client().campaigns.lead_emails(campaign_id, lead_id))
+    if as_json:
+        print_json(rows)
+        return
+    if not rows:
+        click.echo("No emails found.")
+        return
+    print_table(
+        rows, ["Time", "Type", "Status", "Subject"],
+        {col: (lambda r, k=k: r.get(k)) for col, k in (("Time", "created_at"), ("Type", "type"), ("Status", "status"), ("Subject", "subject"))},
+    )

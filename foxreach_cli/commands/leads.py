@@ -12,6 +12,7 @@ from ..client_factory import get_client
 from ..output import print_detail, print_error, print_json, print_meta, print_success, print_table
 
 
+INTEREST_STATUSES = ["interested", "not_interested", "out_of_office"]
 LEAD_PROVIDERS = ["google", "microsoft", "zoho", "yahoo", "godaddy", "other", "gateway", "unresolved"]
 
 
@@ -25,14 +26,16 @@ def leads() -> None:
 @click.option("--email", default=None, help="Exact email match (case-insensitive)")
 @click.option("--status", default=None, type=click.Choice(["active", "bounced", "unsubscribed", "replied"]))
 @click.option("--provider", default=None, type=click.Choice(LEAD_PROVIDERS), help="Recipient mail provider. gateway = behind a security gateway, unresolved = not checked yet")
+@click.option("--interest-status", default=None, type=click.Choice(INTEREST_STATUSES), help="Interest status")
+@click.option("--label-id", default=None, help="Only leads with this lead label")
 @click.option("--page", default=1, type=int, help="Page number")
 @click.option("--limit", default=50, type=int, help="Results per page")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], page: int, limit: int, as_json: bool) -> None:
+def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], page: int, limit: int, as_json: bool) -> None:
     """List leads."""
     client = get_client()
     try:
-        result = client.leads.list(page=page, page_size=limit, search=search, status=status, email=email, provider=provider)
+        result = client.leads.list(page=page, page_size=limit, search=search, status=status, email=email, provider=provider, interest_status=interest_status, label_id=label_id)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -51,6 +54,24 @@ def leads_list(search: Optional[str], email: Optional[str], status: Optional[str
         {"ID": "id", "Email": "email", "First Name": "first_name", "Last Name": "last_name", "Company": "company", "Status": "status"},
     )
     print_meta(result.meta)
+
+
+@leads.command("set-interest")
+@click.argument("lead_id")
+@click.argument("status", type=click.Choice(INTEREST_STATUSES + ["clear"]))
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_set_interest(lead_id: str, status: str, as_json: bool) -> None:
+    """Set a lead's interest status by hand, or `clear` it. Requires write scope."""
+    client = get_client()
+    try:
+        lead = client.leads.set_interest_status(lead_id, None if status == "clear" else status)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(lead)
+        return
+    print_success(f"Interest status for {lead.email}: {lead.interest_status or 'cleared'}")
 
 
 @leads.command("providers")
@@ -103,7 +124,7 @@ def leads_get(lead_id: str, as_json: bool) -> None:
 
     print_detail(lead, [
         "id", "email", "first_name", "last_name", "company", "title",
-        "phone", "linkedin_url", "website", "status", "source",
+        "phone", "linkedin_url", "website", "status", "interest_status", "source",
         "tags", "notes", "created_at", "updated_at",
     ])
 
@@ -350,3 +371,161 @@ def leads_import(file_path: str, mapping: str, as_json: bool) -> None:
         "duplicates": result.duplicates,
         "errors": result.errors,
     })
+
+
+def _selection_options(f):
+    f = click.option("--filter-search", default=None, help="Select leads matching this text (email, name, company)")(f)
+    f = click.option("--filter-status", default=None, type=click.Choice(["active", "bounced", "unsubscribed", "replied"]), help="Select leads with this status")(f)
+    f = click.option("--filter-tags", default=None, help="Select leads carrying all of these tags (comma separated)")(f)
+    f = click.option("--lead-id", "lead_ids", multiple=True, help="Lead ID, repeatable. Or use the --filter-* options, not both")(f)
+    return f
+
+
+def _selection(lead_ids: tuple, filter_search: Optional[str], filter_status: Optional[str], filter_tags: Optional[str]) -> dict:
+    flt = {k: v for k, v in {"search": filter_search, "status": filter_status, "tags": filter_tags}.items() if v}
+    if bool(lead_ids) == bool(flt):
+        print_error("Pass --lead-id (repeatable) or at least one --filter-* option, not both")
+        sys.exit(1)
+    return {"lead_ids": list(lead_ids)} if lead_ids else {"filter": flt}
+
+
+def _print_job(job, as_json: bool, done: str) -> None:
+    if as_json:
+        print_json(job)
+        return
+    if job.status == "completed":
+        print_success(f"{done} {job.result or ''}".strip())
+    else:
+        print_success(f"Queued as job {job.id}. Check it with: foxreach jobs get {job.id}")
+
+
+@leads.command("bulk-delete")
+@_selection_options
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_bulk_delete(lead_ids: tuple, filter_search, filter_status, filter_tags, yes: bool, as_json: bool) -> None:
+    """Delete many leads and stop them in every campaign. Requires write scope.
+
+    Irreversible for campaign membership: importing a lead again does not put
+    it back in a campaign. Shows the campaigns affected first."""
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    client = get_client()
+    try:
+        impact = client.leads.bulk_delete_impact(**selection)
+        if not as_json:
+            click.echo(f"{impact.get('leadCount', 0)} leads selected, {impact.get('leadsInCampaigns', 0)} still running in campaigns:")
+            for c in impact.get("campaigns", []):
+                click.echo(f"  {c.get('name')} ({c.get('status')}): {c.get('leads')} leads")
+        if not yes:
+            click.confirm("Delete these leads?", abort=True)
+        job = client.leads.bulk_delete(**selection)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    _print_job(job, as_json, "Deleted")
+
+
+@leads.command("bulk-tag")
+@click.argument("tags", nargs=-1, required=True)
+@_selection_options
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_bulk_tag(tags: tuple, lead_ids: tuple, filter_search, filter_status, filter_tags, as_json: bool) -> None:
+    """Add TAGS to many leads. Requires write scope."""
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    client = get_client()
+    try:
+        job = client.leads.bulk_tag(list(tags), **selection)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    _print_job(job, as_json, "Tagged")
+
+
+@leads.command("bulk-untag")
+@click.argument("tags", nargs=-1, required=True)
+@_selection_options
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_bulk_untag(tags: tuple, lead_ids: tuple, filter_search, filter_status, filter_tags, as_json: bool) -> None:
+    """Remove TAGS from many leads. Requires write scope."""
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    client = get_client()
+    try:
+        job = client.leads.bulk_untag(list(tags), **selection)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    _print_job(job, as_json, "Untagged")
+
+
+@leads.command("bulk-verify")
+@_selection_options
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_bulk_verify(lead_ids: tuple, filter_search, filter_status, filter_tags, as_json: bool) -> None:
+    """Verify up to 10,000 leads in the background. Spends verification credits
+    (one per good or bad verdict). Requires write scope."""
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    client = get_client()
+    try:
+        job = client.leads.bulk_verify(**selection)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    _print_job(job, as_json, "Verified")
+
+
+@leads.command("export")
+@click.option("--search", default=None, help="Match email, name or company")
+@click.option("--tags", default=None, help="Comma separated; a lead must carry all of them")
+@click.option("-o", "--output", type=click.Path(), default=None, help="Write the CSV to this file once the export is ready")
+@click.option("--wait/--no-wait", default=True, help="Wait for the export job and download it (default)")
+@click.option("--json", "as_json", is_flag=True, help="Output the job as JSON")
+def leads_export(search: Optional[str], tags: Optional[str], output: Optional[str], wait: bool, as_json: bool) -> None:
+    """Export leads to CSV (up to 100,000). Requires read scope."""
+    import time
+
+    client = get_client()
+    try:
+        job = client.leads.export(search=search, tags=tags)
+        if wait:
+            for _ in range(120):
+                if job.status in ("completed", "failed"):
+                    break
+                time.sleep(2)
+                job = client.jobs.get(job.id)
+            if job.status == "failed":
+                print_error(job.error or "Export failed")
+                sys.exit(1)
+            if job.status == "completed":
+                text = client.leads.download_export(job.id)
+                if output:
+                    with open(output, "w", encoding="utf-8") as fh:
+                        fh.write(text)
+                    print_success(f"Wrote {output}")
+                else:
+                    click.echo(text, nl=False)
+                return
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(job)
+    else:
+        print_success(f"Export queued as job {job.id}. Download with the SDK once it completes.")
+
+
+@leads.command("variables")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_variables(as_json: bool) -> None:
+    """List merge-tag variables for sequence copy."""
+    client = get_client()
+    try:
+        data = client.leads.variables()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(data)
+        return
+    for group in ("standard", "custom", "account"):
+        for v in data.get(group, []):
+            click.echo(f"{{{{{v.get('name')}}}}}  {v.get('label')}  [{group}]")

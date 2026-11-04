@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 from typing import Optional
 
@@ -64,17 +65,77 @@ def lf_search(filters: str, page_size: int, page_token: Optional[str], as_json: 
     print_json(result)
 
 
+# The fields POST /lead-finder/reveal reads from each person (RevealPerson in
+# backend/app/routers/lead_finder.py). Search rows carry more (headline, reveal
+# status); those are dropped. The SDK camel-cases the keys on the way out.
+_REVEAL_FIELDS = (
+    "id", "first_name", "last_name", "title", "company", "company_domain",
+    "linkedin_url", "location", "industry", "company_size",
+)
+
+
+def _snake(key: str) -> str:
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", key).lower()
+
+
+def _load_people(source: str) -> list:
+    """Person rows from `lead-finder search` output (or a JSON list of rows)."""
+    import json as _json
+    text = sys.stdin.read() if source == "-" else open(source, encoding="utf-8").read()
+    data = _json.loads(text)
+    rows = data.get("people") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise ValueError("expected the output of `foxreach lead-finder search` or a JSON list of people")
+    people = []
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            raise ValueError("every person needs an id")
+        snaked = {_snake(k): v for k, v in row.items()}
+        people.append({k: snaked[k] for k in _REVEAL_FIELDS if snaked.get(k) is not None})
+    return people
+
+
 @lead_finder.command("reveal")
-@click.option("--person-ids", multiple=True, help="Provider person IDs to reveal")
+@click.option("--from-file", "source", default=None,
+              help="JSON from `foxreach lead-finder search` (or a list of person rows); - reads stdin")
+@click.option("--person-ids", multiple=True, help="Only reveal these ids from the file (repeat or comma-separate)")
 @click.option("--campaign", "campaign_id", default=None, help="Add revealed leads to this campaign")
 @click.option("--json", "as_json", is_flag=True, default=True, help="Output as JSON (default)")
-def lf_reveal(person_ids, campaign_id: Optional[str], as_json: bool) -> None:
-    """Reveal work emails for given person IDs. Spends reveal credits. Requires write scope."""
-    if not person_ids:
-        print_error("Provide at least one --person-ids value")
+def lf_reveal(source: Optional[str], person_ids, campaign_id: Optional[str], as_json: bool) -> None:
+    """Reveal work emails for people from a search result. Spends reveal credits. Requires write scope.
+
+    The API finds an email by name plus company or domain, so it needs the
+    person rows from a search, not ids alone:
+
+      foxreach lead-finder search --filters '{...}' > people.json
+      foxreach lead-finder reveal --from-file people.json --person-ids ID1,ID2
+    """
+    if not source:
+        print_error(
+            "Pass --from-file with the output of `foxreach lead-finder search`: "
+            "the API needs each person's name and company, an id alone reveals nothing"
+        )
+        sys.exit(1)
+    try:
+        people = _load_people(source)
+    except (OSError, ValueError) as e:
+        print_error(f"Could not read people from {source}: {e}")
+        sys.exit(1)
+    wanted = [i.strip() for v in person_ids for i in v.split(",") if i.strip()]
+    if wanted:
+        by_id = {p["id"]: p for p in people}
+        missing = [i for i in wanted if i not in by_id]
+        if missing:
+            print_error(f"Not in {source}: {', '.join(missing)}")
+            sys.exit(1)
+        people = [by_id[i] for i in wanted]
+    if not people:
+        print_error("No people to reveal")
+        sys.exit(1)
+    if len(people) > 100:
+        print_error(f"At most 100 people per reveal, got {len(people)}; narrow it with --person-ids")
         sys.exit(1)
     client = get_client()
-    people = [{"id": pid} for pid in person_ids]
     try:
         result = client.lead_finder.reveal(people, campaign_id=campaign_id)
     except FoxReachError as e:
@@ -248,6 +309,230 @@ def lf_reveals_get(batch_id: str, as_json: bool) -> None:
     client = get_client()
     try:
         result = client.lead_finder.get_reveal_batch(batch_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("create-list")
+@click.argument("name")
+@click.argument("kind")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_create_list(name, kind, as_json: bool) -> None:
+    """Create an empty people or companies list. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.create_list(name, kind)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("get-list")
+@click.argument("list_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_get_list(list_id, as_json: bool) -> None:
+    """Read one list with its item count. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.get_list(list_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("rename-list")
+@click.argument("list_id")
+@click.argument("name")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_rename_list(list_id, name, as_json: bool) -> None:
+    """Rename a list. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.rename_list(list_id, name)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("delete-list")
+@click.argument("list_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_delete_list(list_id, as_json: bool) -> None:
+    """Delete a list and its items. Reveals and leads already created stay. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.delete_list(list_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("list-items")
+@click.argument("list_id")
+@click.option("--page", "page", default=None)
+@click.option("--page-size", "page_size", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_list_items(list_id, page, page_size, as_json: bool) -> None:
+    """One page of a list's items with reveal status and lead link (page size 1 to 100). Requires read scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.list_items(list_id, page=page, page_size=page_size)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("add-items")
+@click.argument("list_id")
+@click.argument("items")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_add_items(list_id, items, as_json: bool) -> None:
+    """Save up to 200 people or companies, each {key, snapshot}. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.add_items(list_id, items)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("remove-items")
+@click.argument("list_id")
+@click.argument("keys")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_remove_items(list_id, keys, as_json: bool) -> None:
+    """Remove up to 5,000 items by key. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.remove_items(list_id, keys)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("reveal-list")
+@click.argument("list_id")
+@click.argument("keys")
+@click.option("--campaign-id", "campaign_id", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_reveal_list(list_id, keys, campaign_id, as_json: bool) -> None:
+    """Reveal work emails for up to 100 people in a list. SPENDS REVEAL CREDITS, one per newly looked-up person. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.reveal_list(list_id, keys, campaign_id=campaign_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("add-list-to-leads")
+@click.argument("list_id")
+@click.option("--keys", "keys", default=None)
+@click.option("--campaign-id", "campaign_id", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_add_list_to_leads(list_id, keys, campaign_id, as_json: bool) -> None:
+    """Add the revealed people of a list to Leads. Free; counts toward the contact limit. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.add_list_to_leads(list_id, keys=keys, campaign_id=campaign_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("export-list")
+@click.argument("list_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_export_list(list_id, as_json: bool) -> None:
+    """Download a list as CSV text (at most 5,000 rows). Requires read scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.export_list(list_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    click.echo(result)
+
+
+@lead_finder.command("create-saved-search")
+@click.argument("name")
+@click.argument("kind")
+@click.option("--filters", "filters", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_create_saved_search(name, kind, filters, as_json: bool) -> None:
+    """Store a set of filters to re-run later. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.create_saved_search(name, kind, filters=filters)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("get-saved-search")
+@click.argument("saved_search_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_get_saved_search(saved_search_id, as_json: bool) -> None:
+    """Read one saved search. Requires read scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.get_saved_search(saved_search_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("update-saved-search")
+@click.argument("saved_search_id")
+@click.option("--name", "name", default=None)
+@click.option("--alert-enabled", "alert_enabled", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_update_saved_search(saved_search_id, name, alert_enabled, as_json: bool) -> None:
+    """Rename a saved search or switch its alert. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.update_saved_search(saved_search_id, name=name, alert_enabled=alert_enabled)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("delete-saved-search")
+@click.argument("saved_search_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_delete_saved_search(saved_search_id, as_json: bool) -> None:
+    """Delete a saved search. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.delete_saved_search(saved_search_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@lead_finder.command("run-saved-search")
+@click.argument("saved_search_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def lead_finder_run_saved_search(saved_search_id, as_json: bool) -> None:
+    """Count the current matches of a saved search. Free: no reveal credits or search budget. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.lead_finder.run_saved_search(saved_search_id)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)

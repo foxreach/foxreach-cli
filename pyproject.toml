@@ -1,6 +1,6 @@
 [project]
 name = "foxreach-cli"
-version = "0.5.0"
+version = "0.6.0"
 description = "CLI for the FoxReach cold email outreach API"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -23,7 +23,7 @@ classifiers = [
 dependencies = [
     "click>=8.0",
     "rich>=13.0",
-    "foxreach>=0.5.0",
+    "foxreach>=0.6.0",
 ]
 
 [project.urls]

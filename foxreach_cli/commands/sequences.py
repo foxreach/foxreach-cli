@@ -6,7 +6,7 @@ from typing import Optional
 
 import click
 
-from foxreach import FoxReachError, SequenceCreate, SequenceUpdate
+from foxreach import FoxReachError, SequenceCreate, SequenceUpdate, VariantCreate, VariantUpdate
 
 from ..client_factory import get_client
 from ..output import print_detail, print_error, print_json, print_success, print_table
@@ -124,3 +124,117 @@ def sequences_delete(campaign: str, sequence_id: str) -> None:
         print_error(str(e))
         sys.exit(1)
     print_success(f"Sequence deleted: {sequence_id}")
+
+
+@sequences.group("variants")
+def variants() -> None:
+    """A/B variants of a sequence step."""
+
+
+@variants.command("list")
+@click.option("--campaign", required=True, help="Campaign ID")
+@click.option("--step", "sequence_id", required=True, help="Sequence step ID")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def variants_list(campaign: str, sequence_id: str, as_json: bool) -> None:
+    """List the variants of a step."""
+    client = get_client()
+    try:
+        items = client.campaigns.sequences.list_variants(campaign, sequence_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json([asdict(v) for v in items])
+        return
+    if not items:
+        click.echo("No variants.")
+        return
+    print_table(items, ["ID", "Label", "Weight", "Subject"],
+                {"ID": "id", "Label": "label", "Weight": "weight", "Subject": "subject"})
+
+
+@variants.command("add")
+@click.option("--campaign", required=True, help="Campaign ID")
+@click.option("--step", "sequence_id", required=True, help="Sequence step ID")
+@click.option("--label", default="A", help="Unique label within the step, e.g. A or B")
+@click.option("--subject", required=True, help="Variant subject")
+@click.option("--body", required=True, help="Variant body")
+@click.option("--weight", default=1, type=int, help="Share of sends relative to the other variants")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def variants_add(campaign: str, sequence_id: str, label: str, subject: str, body: str, weight: int, as_json: bool) -> None:
+    """Add a variant. The campaign must not be active."""
+    client = get_client()
+    try:
+        v = client.campaigns.sequences.create_variant(campaign, sequence_id, VariantCreate(subject=subject, body=body, label=label, weight=weight))
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(v)
+    else:
+        print_success(f"Variant {v.label} created: {v.id}")
+
+
+@variants.command("update")
+@click.argument("variant_id")
+@click.option("--campaign", required=True, help="Campaign ID")
+@click.option("--step", "sequence_id", required=True, help="Sequence step ID")
+@click.option("--label", default=None)
+@click.option("--subject", default=None)
+@click.option("--body", default=None)
+@click.option("--weight", default=None, type=int)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def variants_update(variant_id: str, campaign: str, sequence_id: str, label, subject, body, weight, as_json: bool) -> None:
+    """Update a variant."""
+    client = get_client()
+    try:
+        v = client.campaigns.sequences.update_variant(
+            campaign, sequence_id, variant_id, VariantUpdate(label=label, subject=subject, body=body, weight=weight))
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(v)
+    else:
+        print_success(f"Variant {v.label} updated")
+
+
+@variants.command("delete")
+@click.argument("variant_id")
+@click.option("--campaign", required=True, help="Campaign ID")
+@click.option("--step", "sequence_id", required=True, help="Sequence step ID")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+def variants_delete(variant_id: str, campaign: str, sequence_id: str, yes: bool) -> None:
+    """Delete a variant. With two variants on the step, the other is deleted too."""
+    if not yes:
+        click.confirm("Delete this variant (the step's other variant goes with it when there are two)?", abort=True)
+    client = get_client()
+    try:
+        client.campaigns.sequences.delete_variant(campaign, sequence_id, variant_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_success("Variant deleted")
+
+
+@variants.command("stats")
+@click.option("--campaign", required=True, help="Campaign ID")
+@click.option("--step", "sequence_id", required=True, help="Sequence step ID")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def variants_stats(campaign: str, sequence_id: str, as_json: bool) -> None:
+    """Compare the variants of a step: sent, opened, replied, bounced and rates."""
+    client = get_client()
+    try:
+        items = client.campaigns.sequences.variant_stats(campaign, sequence_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json([asdict(s) for s in items])
+        return
+    if not items:
+        click.echo("No variants.")
+        return
+    print_table(items, ["Label", "Sent", "Opened", "Replied", "Bounced", "Open %", "Reply %"],
+                {"Label": "label", "Sent": "sent", "Opened": "opened", "Replied": "replied", "Bounced": "bounced",
+                 "Open %": "open_rate", "Reply %": "reply_rate"})

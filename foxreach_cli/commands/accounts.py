@@ -270,3 +270,36 @@ def accounts_google_oauth_start(as_json: bool) -> None:
         print_error(str(e))
         sys.exit(1)
     print_json(result)
+
+
+@accounts.command("test-connection")
+@click.argument("email")
+@click.argument("password")
+@click.argument("smtp_host")
+@click.argument("imap_host")
+@click.option("--smtp-port", "smtp_port", default=None)
+@click.option("--imap-port", "imap_port", default=None)
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def accounts_test_connection(email, password, smtp_host, imap_host, smtp_port, imap_port, as_json: bool) -> None:
+    """Check SMTP and IMAP login for a mailbox without saving anything. The password goes to the mail provider only. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.email_accounts.test_connection(email, password, smtp_host, imap_host, smtp_port=smtp_port, imap_port=imap_port)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@accounts.command("check-domain-auth")
+@click.argument("account_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def accounts_check_domain_auth(account_id, as_json: bool) -> None:
+    """Run a fresh SPF, DKIM and DMARC check for an account's sending domain. Requires write scope."""
+    client = get_client()
+    try:
+        result = client.email_accounts.check_domain_auth(account_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)

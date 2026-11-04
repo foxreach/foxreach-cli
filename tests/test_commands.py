@@ -8,6 +8,7 @@ so we patch the name inside each command module (not in client_factory) to inter
 the call site.
 """
 
+import json
 import sys
 import os
 from unittest.mock import MagicMock, create_autospec, patch
@@ -687,3 +688,187 @@ class TestSnakeCaseHumanOutput:
             result = runner.invoke(cli, ["leads", "activity", "lead_1"])
         assert result.exit_code == 0, result.output
         assert "Q4 Outreach" in result.output
+
+
+class TestWorkspaces:
+    def test_list_calls_sdk_and_prints_rows(self):
+        client = MagicMock()
+        client.workspaces.list.return_value = [
+            {"id": "w1", "name": "Agency", "is_agency_client": False},
+            {"id": "w2", "name": "Acme", "is_agency_client": True},
+        ]
+        with patch("foxreach_cli.commands.workspaces.get_client", return_value=client):
+            result = CliRunner().invoke(cli, ["workspaces", "list"])
+        assert result.exit_code == 0, result.output
+        client.workspaces.list.assert_called_once_with()
+        assert "w2" in result.output and "client" in result.output
+
+    def test_workspace_flag_reaches_client_factory(self):
+        from foxreach_cli import client_factory
+
+        fake = MagicMock()
+        fake.workspaces.list.return_value = []
+        with patch("foxreach_cli.client_factory.cfg.get_api_key", return_value="otr_abc"), \
+                patch("foxreach_cli.client_factory.cfg.get_base_url", return_value=None), \
+                patch("foxreach_cli.client_factory.FoxReach", return_value=fake) as ctor:
+            result = CliRunner().invoke(cli, ["--workspace", "ws_client", "workspaces", "list"])
+            assert result.exit_code == 0, result.output
+            assert ctor.call_args.kwargs["workspace_id"] == "ws_client"
+            CliRunner().invoke(cli, ["workspaces", "list"])
+            assert "workspace_id" not in ctor.call_args.kwargs
+
+
+# ---------------------------------------------------------------------------
+# Block list commands
+# ---------------------------------------------------------------------------
+
+class TestBlockListCommands:
+    def test_add_calls_bulk_add(self):
+        from foxreach.types import BlockListBulkResult
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.block_list.get_client") as mock_gc:
+            client = _make_client()
+            client.block_list.bulk_add.return_value = BlockListBulkResult(created=2, duplicates=1, invalid=0)
+            mock_gc.return_value = client
+            result = runner.invoke(cli, ["block-list", "add", "a@x.com", "b.com", "--note", "n"])
+        assert result.exit_code == 0, result.output
+        client.block_list.bulk_add.assert_called_once_with(["a@x.com", "b.com"], note="n")
+        assert "Added 2" in result.output
+
+    def test_remove_and_export(self):
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.block_list.get_client") as mock_gc:
+            client = _make_client()
+            client.block_list.bulk_remove.return_value = 2
+            client.block_list.export.return_value = "value,kind\n"
+            mock_gc.return_value = client
+            r1 = runner.invoke(cli, ["block-list", "remove", "b1", "b2"])
+            r2 = runner.invoke(cli, ["block-list", "export", "--kind", "email"])
+        assert r1.exit_code == 0 and "Removed 2" in r1.output
+        client.block_list.bulk_remove.assert_called_once_with(["b1", "b2"])
+        assert r2.exit_code == 0 and r2.output == "value,kind\n"
+        client.block_list.export.assert_called_once_with(kind="email")
+
+
+# ---------------------------------------------------------------------------
+# leads bulk (pa1)
+# ---------------------------------------------------------------------------
+
+class TestSequenceVariantCommands:
+    def test_stats_and_delete(self):
+        from foxreach.types import VariantStats
+        from foxreach.resources.campaigns import SequencesResource
+
+        client = _make_client()
+        client.campaigns.sequences = create_autospec(SequencesResource, instance=True)
+        client.campaigns.sequences.variant_stats.return_value = [VariantStats(variant_id="v1", label="A", sent=4, opened=2, open_rate=50.0)]
+        with patch("foxreach_cli.commands.sequences.get_client", return_value=client):
+            stats = CliRunner().invoke(cli, ["sequences", "variants", "stats", "--campaign", "c1", "--step", "s1"])
+            declined = CliRunner().invoke(cli, ["sequences", "variants", "delete", "v1", "--campaign", "c1", "--step", "s1"], input="n\n")
+            ok = CliRunner().invoke(cli, ["sequences", "variants", "delete", "v1", "--campaign", "c1", "--step", "s1", "--yes"])
+        assert stats.exit_code == 0 and "50" in stats.output
+        assert declined.exit_code != 0
+        client.campaigns.sequences.delete_variant.assert_called_once_with("c1", "s1", "v1")
+        assert ok.exit_code == 0
+
+
+class TestCampaignOperationCommands:
+    def test_duplicate_share_and_confirmation_gates(self):
+        from foxreach.types import Campaign
+
+        client = _make_client()
+        client.campaigns.duplicate.return_value = Campaign(id="c2", name="x (Copy)", status="draft")
+        client.campaigns.share.return_value = {"share_url": "https://x/r/s"}
+        client.campaigns.send_test_email.return_value = {"success": True, "message_id": "m1"}
+        client.campaigns.bulk_remove_leads.return_value = {"removed": 2}
+        with patch("foxreach_cli.commands.campaigns.get_client", return_value=client):
+            dup = CliRunner().invoke(cli, ["campaigns", "duplicate", "c1"])
+            sh = CliRunner().invoke(cli, ["campaigns", "share", "c1"])
+            off = CliRunner().invoke(cli, ["campaigns", "share", "c1", "--off"])
+            declined = CliRunner().invoke(
+                cli, ["campaigns", "test-email", "c1", "--to", "a@b.test", "--account-id", "acc", "--subject", "s", "--body", "b"], input="n\n")
+            sent = CliRunner().invoke(
+                cli, ["campaigns", "test-email", "c1", "--to", "a@b.test", "--account-id", "acc", "--subject", "s", "--body", "b", "--yes"])
+            rm_declined = CliRunner().invoke(cli, ["campaigns", "bulk-remove-leads", "c1", "--lead-ids", "l1,l2"], input="n\n")
+            rm = CliRunner().invoke(cli, ["campaigns", "bulk-remove-leads", "c1", "--lead-ids", "l1,l2", "--yes"])
+        assert dup.exit_code == 0 and "c2" in dup.output
+        assert sh.exit_code == 0 and "https://x/r/s" in sh.output
+        assert off.exit_code == 0
+        client.campaigns.unshare.assert_called_once_with("c1")
+        assert declined.exit_code != 0 and client.campaigns.send_test_email.call_count == 1
+        assert sent.exit_code == 0
+        assert rm_declined.exit_code != 0
+        client.campaigns.bulk_remove_leads.assert_called_once_with("c1", ["l1", "l2"])
+        assert rm.exit_code == 0 and "Removed 2" in rm.output
+
+    def test_activity_and_cohorts(self):
+        client = _make_client()
+        client.campaigns.activity.return_value = {"items": [{"timestamp": "t", "type": "sent", "lead": {"email": "e@x.test"}}], "total": 1, "page": 1}
+        client.campaigns.cohorts.return_value = [{"date": "2026-11-01", "sent": 3, "opened": 1, "replied": 0, "bounced": 0}]
+        with patch("foxreach_cli.commands.campaigns.get_client", return_value=client):
+            a = CliRunner().invoke(cli, ["campaigns", "activity", "c1", "--type", "reply", "--limit", "10"])
+            c = CliRunner().invoke(cli, ["campaigns", "cohorts", "c1", "--days", "7"])
+        assert a.exit_code == 0 and "e@x.test" in a.output
+        client.campaigns.activity.assert_called_once_with("c1", type="reply", account_id=None, step=None, search=None, page=1, page_size=10)
+        assert c.exit_code == 0 and "2026-11-01" in c.output
+        client.campaigns.cohorts.assert_called_once_with("c1", days=7)
+
+    def test_cohort_detail(self):
+        client = _make_client()
+        client.campaigns.cohort_detail.return_value = {"date": "2026-11-01", "emails": [
+            {"type": "sent", "lead_email": "e@x.test", "sequence_step": 1, "status": "sent", "subject": "Hi", "created_at": "t1"},
+            {"type": "reply", "lead_email": "r@x.test", "sequence_step": None, "status": "interested", "subject": "Re: Hi", "created_at": "t2"},
+        ]}
+        with patch("foxreach_cli.commands.campaigns.get_client", return_value=client):
+            table = CliRunner().invoke(cli, ["campaigns", "cohort-detail", "c1", "2026-11-01"])
+            raw = CliRunner().invoke(cli, ["campaigns", "cohort-detail", "c1", "2026-11-01", "--json"])
+        assert table.exit_code == 0, table.output
+        assert "e@x.test" in table.output and "r@x.test" in table.output
+        assert json.loads(raw.output)["date"] == "2026-11-01"
+        client.campaigns.cohort_detail.assert_called_with("c1", "2026-11-01")
+
+
+class TestLeadsBulkCommands:
+    def _job(self, **kw):
+        from foxreach.types import Job
+        return Job(id="j1", type="lead_bulk", status=kw.get("status", "completed"), result=kw.get("result", {"updated": 2}))
+
+    def test_bulk_tag_by_ids(self):
+        client = _make_client()
+        client.leads.bulk_tag.return_value = self._job()
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            result = CliRunner().invoke(cli, ["leads", "bulk-tag", "hot", "--lead-id", "a", "--lead-id", "b"])
+        assert result.exit_code == 0, result.output
+        client.leads.bulk_tag.assert_called_once_with(["hot"], lead_ids=["a", "b"])
+
+    def test_selection_is_required_and_exclusive(self):
+        client = _make_client()
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            none = CliRunner().invoke(cli, ["leads", "bulk-tag", "hot"])
+            both = CliRunner().invoke(cli, ["leads", "bulk-tag", "hot", "--lead-id", "a", "--filter-tags", "x"])
+        assert none.exit_code == 1 and both.exit_code == 1
+        client.leads.bulk_tag.assert_not_called()
+
+    def test_bulk_delete_previews_then_asks(self):
+        client = _make_client()
+        client.leads.bulk_delete_impact.return_value = {"leadCount": 1, "leadsInCampaigns": 1,
+                                                          "campaigns": [{"name": "Q4", "status": "active", "leads": 1}]}
+        client.leads.bulk_delete.return_value = self._job(result={"deleted": 1})
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            declined = CliRunner().invoke(cli, ["leads", "bulk-delete", "--lead-id", "a"], input="n\n")
+            assert client.leads.bulk_delete.call_count == 0 and declined.exit_code != 0
+            ok = CliRunner().invoke(cli, ["leads", "bulk-delete", "--lead-id", "a", "--yes"])
+        assert ok.exit_code == 0, ok.output
+        assert "Q4" in ok.output
+        client.leads.bulk_delete.assert_called_once_with(lead_ids=["a"])
+
+    def test_bulk_verify_and_variables(self):
+        client = _make_client()
+        client.leads.bulk_verify.return_value = self._job(status="pending", result=None)
+        client.leads.variables.return_value = {"standard": [{"name": "firstName", "label": "First Name"}], "custom": [], "account": []}
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            v = CliRunner().invoke(cli, ["leads", "bulk-verify", "--filter-status", "active"])
+            var = CliRunner().invoke(cli, ["leads", "variables"])
+        assert v.exit_code == 0 and "jobs get j1" in v.output
+        client.leads.bulk_verify.assert_called_once_with(filter={"status": "active"})
+        assert "firstName" in var.output
