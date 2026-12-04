@@ -29,6 +29,10 @@ def me(as_json: bool) -> None:
     click.echo(f"Key:        {key.get('name', '?')} ({key.get('prefix', '?')}) scopes: {', '.join(key.get('scopes', []))}")
     click.echo(f"Workspace:  {result.workspace.get('name', '?')} ({result.workspace.get('id', '?')})")
     click.echo(f"Plan:       {result.plan.get('name', '?')}")
+    trial = result.plan.get("trial")
+    if trial:
+        ends = (trial.get("endsAt") or "")[:10]
+        click.echo(f"Trial:      {trial.get('plan', '?')} ({trial.get('interval', '?')}, {'card' if trial.get('kind') == 'card' else 'no card'}){f', ends {ends}' if ends else ''}")
     buckets = result.rate_limit.get("buckets", {})
     click.echo("Rate limits (per minute, per workspace):")
     for name, bucket in buckets.items():

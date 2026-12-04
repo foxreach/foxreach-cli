@@ -235,6 +235,10 @@ def variants_stats(campaign: str, sequence_id: str, as_json: bool) -> None:
     if not items:
         click.echo("No variants.")
         return
-    print_table(items, ["Label", "Sent", "Opened", "Replied", "Bounced", "Open %", "Reply %"],
-                {"Label": "label", "Sent": "sent", "Opened": "opened", "Replied": "replied", "Bounced": "bounced",
-                 "Open %": "open_rate", "Reply %": "reply_rate"})
+    # Open % is over the sends that carried the open pixel ("Tracked");
+    # a variant that was never tracked reads "Not tracked", not 0.
+    print_table(items, ["Label", "Sent", "Tracked", "Opened", "Replied", "Bounced", "Open %", "Reply %"],
+                {"Label": "label", "Sent": "sent", "Tracked": "tracked_sent", "Opened": "opened",
+                 "Replied": "replied", "Bounced": "bounced",
+                 "Open %": lambda s: "Not tracked" if s.open_rate is None else s.open_rate,
+                 "Reply %": "reply_rate"})

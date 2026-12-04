@@ -50,6 +50,24 @@ def webhooks_list(page: int, limit: int, as_json: bool) -> None:
     print_meta(result.meta)
 
 
+@webhooks.command("get")
+@click.argument("webhook_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def webhooks_get(webhook_id: str, as_json: bool) -> None:
+    """Show one webhook."""
+    client = get_client()
+    try:
+        webhook = client.webhooks.get(webhook_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json(webhook)
+    else:
+        print_detail(webhook, ["id", "url", "is_active", "events", "reply_categories", "consecutive_failures", "paused_at", "last_delivered_at"])
+
+
 @webhooks.command("create")
 @click.option("--url", required=True, help="Webhook endpoint URL")
 @click.option("--events", required=True, help="Comma-separated event types, or * for all")

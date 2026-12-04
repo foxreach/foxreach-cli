@@ -266,6 +266,24 @@ class TestTrackingDomainsCommands:
         assert result.exit_code == 0, result.output
         assert "track.foxreach.io" in result.output
 
+    def test_list_marks_the_default(self):
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.tracking_domains.get_client") as mock_gc:
+            client = _make_client()
+            client.tracking_domains.list.return_value = {
+                "domains": [
+                    {"id": "td_1", "domain": "track.acme.com", "status": "active", "isDefault": True},
+                    {"id": "td_2", "domain": "links.globex.io", "status": "active", "isDefault": False},
+                ],
+                "defaultDomain": "foxtrk.com",
+            }
+            mock_gc.return_value = client
+            result = runner.invoke(cli, ["tracking-domains", "list"])
+        assert result.exit_code == 0, result.output
+        lines = result.output.splitlines()
+        assert any("track.acme.com" in l and "(default)" in l for l in lines)
+        assert not any("links.globex.io" in l and "(default)" in l for l in lines)
+
 
 # ---------------------------------------------------------------------------
 # Accounts extended commands
@@ -319,6 +337,31 @@ class TestAccountsExtendedCommands:
             result = runner.invoke(cli, ["accounts", "enable-warmup", "acc_1"])
         assert result.exit_code == 0, result.output
         client.email_accounts.enable_warmup.assert_called_once_with("acc_1")
+
+    def test_enable_warmup_restart_passes_restart(self):
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.accounts.get_client") as mock_gc:
+            client = _make_client()
+            client.email_accounts.enable_warmup.return_value = _account()
+            mock_gc.return_value = client
+            result = runner.invoke(cli, ["accounts", "enable-warmup", "acc_1", "--restart"])
+        assert result.exit_code == 0, result.output
+        client.email_accounts.enable_warmup.assert_called_once_with("acc_1", restart=True)
+
+    def test_enable_warmup_prints_the_outcome(self):
+        from dataclasses import replace
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.accounts.get_client") as mock_gc:
+            client = _make_client()
+            client.email_accounts.enable_warmup.return_value = replace(
+                _account(), warmup_enabled=True,
+                warmup_start={"action": "resumed", "day": 5, "step_back": True},
+            )
+            mock_gc.return_value = client
+            result = runner.invoke(cli, ["accounts", "enable-warmup", "acc_1"])
+        assert result.exit_code == 0, result.output
+        assert "resumed at day 5" in result.output
+        assert "stepped back" in result.output
 
     def test_disable_warmup_exit_0(self):
         runner = CliRunner()
@@ -443,6 +486,18 @@ class TestLeadsProviderCommands:
         assert "90% checked" in result.output
 
 
+class TestAccountsMicrosoftOAuthCommand:
+    def test_microsoft_oauth_start_exit_0(self):
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.accounts.get_client") as mock_gc:
+            client = _make_client()
+            client.email_accounts.microsoft_oauth_start.return_value = {"url": "https://login.microsoftonline.com/..."}
+            mock_gc.return_value = client
+            result = runner.invoke(cli, ["accounts", "microsoft-oauth-start", "--login-hint", "a@contoso.com"])
+        assert result.exit_code == 0, result.output
+        client.email_accounts.microsoft_oauth_start.assert_called_once_with(login_hint="a@contoso.com")
+
+
 class TestAccountsGoogleOAuthCommand:
     def test_google_oauth_start_exit_0(self):
         runner = CliRunner()
@@ -554,6 +609,32 @@ class TestLeadsImportCommand:
         assert result.exit_code == 0, result.output
         leads = client.leads.bulk_import.call_args.args[0]
         assert [ld.custom_fields for ld in leads] == [{"p234": "v1"}, None]
+
+
+class TestLeadsImportExistingFlags:
+    def _run(self, tmp_path, *flags):
+        csv_file = tmp_path / "leads.csv"
+        csv_file.write_text("email\ntest@example.com\n")
+        with patch("foxreach_cli.commands.leads.get_client") as mock_gc:
+            client = _make_client()
+            from foxreach.resources.leads import BulkImportResult
+            client.leads.bulk_import.return_value = BulkImportResult(created=1, tagged_existing=3, left_existing=2)
+            mock_gc.return_value = client
+            result = CliRunner().invoke(cli, [
+                "leads", "import", "--file", str(csv_file), "--mapping", '{"email": "email"}', *flags,
+            ])
+        assert result.exit_code == 0, result.output
+        return client, result
+
+    def test_flags_are_passed_and_counts_printed(self, tmp_path):
+        client, result = self._run(tmp_path, "--tag-existing", "--fill-blank-fields")
+        assert client.leads.bulk_import.call_args.kwargs == {"tag_existing": True, "fill_blank_fields": True}
+        assert '"tagged_existing": 3' in result.output and '"left_existing": 2' in result.output
+
+    def test_without_flags_nothing_extra_is_sent(self, tmp_path):
+        client, result = self._run(tmp_path)
+        assert client.leads.bulk_import.call_args.kwargs == {}
+        assert "tagged_existing" not in result.output
 
 
 class TestManagedInboxesNewCommands:
@@ -761,12 +842,16 @@ class TestSequenceVariantCommands:
 
         client = _make_client()
         client.campaigns.sequences = create_autospec(SequencesResource, instance=True)
-        client.campaigns.sequences.variant_stats.return_value = [VariantStats(variant_id="v1", label="A", sent=4, opened=2, open_rate=50.0)]
+        client.campaigns.sequences.variant_stats.return_value = [
+            VariantStats(variant_id="v1", label="A", sent=4, tracked_sent=4, opened=2, open_rate=50.0),
+            # B10: never tracked (no send carried the open pixel).
+            VariantStats(variant_id="v2", label="B", sent=3, tracked_sent=0, opened=0, open_rate=None),
+        ]
         with patch("foxreach_cli.commands.sequences.get_client", return_value=client):
             stats = CliRunner().invoke(cli, ["sequences", "variants", "stats", "--campaign", "c1", "--step", "s1"])
             declined = CliRunner().invoke(cli, ["sequences", "variants", "delete", "v1", "--campaign", "c1", "--step", "s1"], input="n\n")
             ok = CliRunner().invoke(cli, ["sequences", "variants", "delete", "v1", "--campaign", "c1", "--step", "s1", "--yes"])
-        assert stats.exit_code == 0 and "50" in stats.output
+        assert stats.exit_code == 0 and "50" in stats.output and "Not tracked" in stats.output
         assert declined.exit_code != 0
         client.campaigns.sequences.delete_variant.assert_called_once_with("c1", "s1", "v1")
         assert ok.exit_code == 0
@@ -840,6 +925,42 @@ class TestLeadsBulkCommands:
             result = CliRunner().invoke(cli, ["leads", "bulk-tag", "hot", "--lead-id", "a", "--lead-id", "b"])
         assert result.exit_code == 0, result.output
         client.leads.bulk_tag.assert_called_once_with(["hot"], lead_ids=["a", "b"])
+
+    def test_bulk_tag_by_filter_sends_tag_match(self):
+        client = _make_client()
+        client.leads.bulk_tag.return_value = self._job()
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            result = CliRunner().invoke(cli, ["leads", "bulk-tag", "hot", "--filter-tags", "nov,oct", "--filter-tag-match", "any"])
+        assert result.exit_code == 0, result.output
+        client.leads.bulk_tag.assert_called_once_with(["hot"], filter={"tags": "nov,oct", "tagMatch": "any"})
+
+    def test_list_passes_tags_and_tag_match(self):
+        client = _make_client()
+        client.leads.list.return_value = MagicMock(data=[])
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            result = CliRunner().invoke(cli, ["leads", "list", "--tags", "nov,oct", "--tag-match", "all"])
+        assert result.exit_code == 0, result.output
+        kwargs = client.leads.list.call_args.kwargs
+        assert kwargs["tags"] == "nov,oct" and kwargs["tag_match"] == "all"
+
+    def test_campaign_list_leads_passes_tags(self):
+        client = _make_client()
+        client.campaigns.list_leads.return_value = {"data": [], "meta": {}}
+        with patch("foxreach_cli.commands.campaigns.get_client", return_value=client):
+            result = CliRunner().invoke(cli, ["campaigns", "list-leads", "cmp_1", "--tags", "11 OT,16 Nov", "--tag-match", "all"])
+        assert result.exit_code == 0, result.output
+        kwargs = client.campaigns.list_leads.call_args.kwargs
+        assert kwargs["tags"] == "11 OT,16 Nov" and kwargs["tag_match"] == "all"
+
+    def test_export_passes_every_filter(self):
+        from foxreach.types import Job
+        client = _make_client()
+        client.leads.export.return_value = Job(id="j1", type="lead_export", status="pending")
+        with patch("foxreach_cli.commands.leads.get_client", return_value=client):
+            result = CliRunner().invoke(cli, ["leads", "export", "--no-wait", "--status", "active", "--interest-status", "interested", "--label-id", "l1,l2", "--label-match", "all"])
+        assert result.exit_code == 0, result.output
+        kw = client.leads.export.call_args.kwargs
+        assert (kw["status"], kw["interest_status"], kw["label_id"], kw["label_match"]) == ("active", "interested", "l1,l2", "all")
 
     def test_selection_is_required_and_exclusive(self):
         client = _make_client()

@@ -33,12 +33,15 @@ def td_list(as_json: bool) -> None:
     domains = result.get("domains", [])
     if not domains:
         click.echo("No tracking domains found.")
-        click.echo(f"  Default domain: {result.get('default_domain', result.get('defaultDomain', '—'))}")
+        click.echo(f"  Shared domain: {result.get('default_domain', result.get('defaultDomain', '—'))}")
         return
 
+    # Each email uses the domain on its sender's domain; others use the default.
     for d in domains:
-        click.echo(f"  {d.get('id', '?')}  {d.get('domain', '?')}  [{d.get('status', '?')}]")
-    click.echo(f"\n  Default domain: {result.get('default_domain', result.get('defaultDomain', '—'))}")
+        mark = "  (default)" if d.get("isDefault", d.get("is_default")) else ""
+        click.echo(f"  {d.get('id', '?')}  {d.get('domain', '?')}  [{d.get('status', '?')}]{mark}")
+    click.echo(f"\n  Shared domain (when no domain is active): "
+               f"{result.get('default_domain', result.get('defaultDomain', '—'))}")
 
 
 @tracking_domains.command("add")

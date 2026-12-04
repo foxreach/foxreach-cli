@@ -9,7 +9,7 @@ import click
 from foxreach import FoxReachError
 
 from ..client_factory import get_client
-from ..output import print_error, print_json, print_success, print_table
+from ..output import print_detail, print_error, print_json, print_success, print_table
 
 COLORS = ["neutral", "brand", "success", "warning", "error", "info"]
 MEANINGS = ["positive", "neutral", "negative"]
@@ -41,6 +41,23 @@ def labels_list(as_json: bool) -> None:
         ["ID", "Name", "Color", "Meaning"],
         {"ID": "id", "Name": "name", "Color": "color", "Meaning": "meaning"},
     )
+
+
+@lead_labels.command("get")
+@click.argument("label_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def labels_get(label_id: str, as_json: bool) -> None:
+    """Show one lead label."""
+    client = get_client()
+    try:
+        label = client.lead_labels.get(label_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(asdict(label))
+        return
+    print_detail(label, ["id", "name", "color", "meaning"])
 
 
 @lead_labels.command("create")
@@ -121,3 +138,18 @@ def labels_unassign(lead_id: str, label_id: str) -> None:
         print_error(str(e))
         sys.exit(1)
     print_success("Label removed.")
+
+
+@lead_labels.command("test")
+@click.option("--body", required=True, help="The reply text to categorize")
+@click.option("--subject", default=None)
+@click.option("--from-email", default=None)
+def labels_test(body: str, subject: Optional[str], from_email: Optional[str]) -> None:
+    """Run the reply categorizer on pasted text. Costs 1 AI credit. The result is a built-in category, not a custom label."""
+    client = get_client()
+    try:
+        result = client.lead_labels.test(body, subject=subject, from_email=from_email)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)

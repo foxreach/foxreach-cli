@@ -133,11 +133,11 @@ def _pyproject() -> str:
 def test_version_sources_agree():
     match = re.search(r'^version\s*=\s*"([^"]+)"', _pyproject(), re.MULTILINE)
     assert match is not None
-    assert match.group(1) == foxreach_cli.__version__ == "0.6.0"
+    assert match.group(1) == foxreach_cli.__version__ == "0.7.0"
 
 
 def test_requires_sdk_with_these_fixes():
-    assert '"foxreach>=0.6.0"' in _pyproject()
+    assert '"foxreach>=0.7.0"' in _pyproject()
 
 
 JOB = {

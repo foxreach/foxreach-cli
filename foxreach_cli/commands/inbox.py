@@ -211,6 +211,22 @@ def inbox_stats(as_json: bool) -> None:
     click.echo(f"  Total Sent:     {result.get('total_sent', result.get('totalSent', 0))}")
 
 
+@inbox.command("unread-count")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def inbox_unread_count(as_json: bool) -> None:
+    """Unread replies (warmup and unrelated excluded)."""
+    client = get_client()
+    try:
+        count = client.inbox.unread_count()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json({"unread": count})
+        return
+    click.echo(str(count))
+
+
 @inbox.command("categorize-stats")
 @click.option("--campaign", "campaign_id", help="Scope to one campaign")
 @click.option("--step", "sequence_step", type=int, help="Scope to one sequence step")

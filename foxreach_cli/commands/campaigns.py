@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sys
 from dataclasses import asdict
 from typing import Optional
@@ -19,14 +20,17 @@ def campaigns() -> None:
 
 @campaigns.command("list")
 @click.option("--status", default=None, type=click.Choice(["draft", "active", "paused", "completed"]))
+@click.option("--lead-email", default=None, help="Only campaigns containing this lead email")
+@click.option("--tag-id", default=None, help="Only campaigns carrying this campaign tag")
 @click.option("--page", default=1, type=int)
 @click.option("--limit", default=50, type=int)
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def campaigns_list(status: Optional[str], page: int, limit: int, as_json: bool) -> None:
+def campaigns_list(status: Optional[str], lead_email: Optional[str], tag_id: Optional[str], page: int, limit: int, as_json: bool) -> None:
     """List campaigns."""
     client = get_client()
+    extra = {"tag_id": tag_id} if tag_id else {}
     try:
-        result = client.campaigns.list(page=page, page_size=limit, status=status)
+        result = client.campaigns.list(page=page, page_size=limit, status=status, lead_email=lead_email, **extra)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -51,6 +55,24 @@ def campaigns_list(status: Optional[str], page: int, limit: int, as_json: bool) 
     print_meta(result.meta)
 
 
+@campaigns.command("count")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_count(as_json: bool) -> None:
+    """Count campaigns by status."""
+    client = get_client()
+    try:
+        result = client.campaigns.count()
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(result)
+        return
+    click.echo(f"Total: {result.get('total', 0)}  Active: {result.get('active', 0)}")
+    for k, v in (result.get("byStatus") or {}).items():
+        click.echo(f"  {k}: {v}")
+
+
 @campaigns.command("get")
 @click.argument("campaign_id")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
@@ -70,8 +92,9 @@ def campaigns_get(campaign_id: str, as_json: bool) -> None:
     print_detail(campaign, [
         "id", "name", "status", "timezone", "sending_days",
         "sending_start_hour", "sending_end_hour", "daily_limit", "esp_matching",
+        "track_opens", "track_opens_first_step", "track_clicks",
         "total_leads", "total_sent", "total_delivered",
-        "total_bounced", "total_replied", "total_opened",
+        "total_bounced", "total_replied", "total_opened", "total_open_tracked", "open_rate",
         "created_at", "started_at", "completed_at",
     ])
 
@@ -83,6 +106,9 @@ def campaigns_get(campaign_id: str, as_json: bool) -> None:
 @click.option("--start-hour", default=None, type=int, help="Sending start hour (0-23)")
 @click.option("--end-hour", default=None, type=int, help="Sending end hour (0-23)")
 @click.option("--esp-matching/--no-esp-matching", default=None, help="Send first emails from a mailbox on the recipient's provider")
+@click.option("--track-opens/--no-track-opens", default=None, help="Add the open-tracking image to HTML emails")
+@click.option("--track-opens-first-step/--no-track-opens-first-step", default=None, help="With --track-opens, also track the first email")
+@click.option("--track-clicks/--no-track-clicks", default=None, help="Rewrite links in HTML emails so clicks are counted")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def campaigns_create(
     name: str,
@@ -91,6 +117,9 @@ def campaigns_create(
     start_hour: Optional[int],
     end_hour: Optional[int],
     esp_matching: Optional[bool],
+    track_opens: Optional[bool],
+    track_opens_first_step: Optional[bool],
+    track_clicks: Optional[bool],
     as_json: bool,
 ) -> None:
     """Create a new campaign."""
@@ -103,6 +132,9 @@ def campaigns_create(
             sending_start_hour=start_hour,
             sending_end_hour=end_hour,
             esp_matching=esp_matching,
+            track_opens=track_opens,
+            track_opens_first_step=track_opens_first_step,
+            track_clicks=track_clicks,
         ))
     except FoxReachError as e:
         print_error(str(e))
@@ -122,6 +154,9 @@ def campaigns_create(
 @click.option("--start-hour", default=None, type=int, help="Sending start hour")
 @click.option("--end-hour", default=None, type=int, help="Sending end hour")
 @click.option("--esp-matching/--no-esp-matching", default=None, help="Send first emails from a mailbox on the recipient's provider")
+@click.option("--track-opens/--no-track-opens", default=None, help="Add the open-tracking image to HTML emails")
+@click.option("--track-opens-first-step/--no-track-opens-first-step", default=None, help="With --track-opens, also track the first email")
+@click.option("--track-clicks/--no-track-clicks", default=None, help="Rewrite links in HTML emails so clicks are counted")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def campaigns_update(
     campaign_id: str,
@@ -131,6 +166,9 @@ def campaigns_update(
     start_hour: Optional[int],
     end_hour: Optional[int],
     esp_matching: Optional[bool],
+    track_opens: Optional[bool],
+    track_opens_first_step: Optional[bool],
+    track_clicks: Optional[bool],
     as_json: bool,
 ) -> None:
     """Update a campaign."""
@@ -143,6 +181,9 @@ def campaigns_update(
             sending_start_hour=start_hour,
             sending_end_hour=end_hour,
             esp_matching=esp_matching,
+            track_opens=track_opens,
+            track_opens_first_step=track_opens_first_step,
+            track_clicks=track_clicks,
         ))
     except FoxReachError as e:
         print_error(str(e))
@@ -267,14 +308,16 @@ def campaigns_add_accounts(campaign_id: str, account_ids: str) -> None:
 
 @campaigns.command("list-leads")
 @click.argument("campaign_id")
+@click.option("--tags", default=None, help="Only leads with these tags (comma separated)")
+@click.option("--tag-match", default=None, type=click.Choice(["any", "all"]), help="With several --tags: any (default) or all of them")
 @click.option("--page", default=1, type=int)
 @click.option("--limit", default=50, type=int)
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def campaigns_list_leads(campaign_id: str, page: int, limit: int, as_json: bool) -> None:
+def campaigns_list_leads(campaign_id: str, tags: Optional[str], tag_match: Optional[str], page: int, limit: int, as_json: bool) -> None:
     """List leads enrolled in a campaign."""
     client = get_client()
     try:
-        result = client.campaigns.list_leads(campaign_id, page=page, page_size=limit)
+        result = client.campaigns.list_leads(campaign_id, page=page, page_size=limit, tags=tags, tag_match=tag_match)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -286,6 +329,29 @@ def campaigns_list_leads(campaign_id: str, page: int, limit: int, as_json: bool)
         click.echo("No leads found.")
         return
     print_table(data, ["ID", "Email", "Status"], {"ID": "id", "Email": "email", "Status": "status"})
+
+
+@campaigns.command("leads-export")
+@click.argument("campaign_id")
+@click.option("--status", default=None, help="Only leads in this campaign status")
+@click.option("--search", default=None, help="Match email, name or company")
+@click.option("--tags", default=None, help="Only leads with these tags (comma separated)")
+@click.option("--tag-match", type=click.Choice(["any", "all"]), default=None, help="any (default) or all of the tags")
+@click.option("--out", "-o", type=click.Path(), default=None, help="Write to a file instead of stdout")
+def campaigns_leads_export(campaign_id: str, status: Optional[str], search: Optional[str], tags: Optional[str], tag_match: Optional[str], out: Optional[str]) -> None:
+    """Export a campaign's leads as CSV (up to 100,000 rows)."""
+    client = get_client()
+    try:
+        text = client.campaigns.export_leads(campaign_id, status=status, search=search, tags=tags, tag_match=tag_match)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if out:
+        with open(out, "w", encoding="utf-8") as f:
+            f.write(text)
+        print_success(f"Wrote {out}")
+    else:
+        click.echo(text, nl=False)
 
 
 @campaigns.command("list-accounts")
@@ -355,6 +421,34 @@ def campaigns_duplicate(campaign_id: str) -> None:
     print_success(f"Created draft: {copy.name} ({copy.id})")
 
 
+@campaigns.command("export")
+@click.argument("campaign_id")
+@click.option("--out", "out_path", type=click.Path(dir_okay=False), default=None, help="Write the document to this file instead of printing it")
+def campaigns_export(campaign_id: str, out_path: Optional[str]) -> None:
+    """Export a campaign's settings, steps and variants (no leads, no accounts) as JSON."""
+    from foxreach._http import _keys_to_camel
+
+    doc = _keys_to_camel(_run(lambda: get_client().campaigns.export(campaign_id)))
+    if out_path:
+        with open(out_path, "w") as f:
+            json.dump(doc, f, indent=2)
+            f.write("\n")
+        print_success(f"Wrote {out_path}")
+        return
+    print_json(doc)
+
+
+@campaigns.command("import")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False))
+@click.option("--name", default=None, help="Name for the new campaign instead of the one in the file")
+def campaigns_import(file: str, name: Optional[str]) -> None:
+    """Create a draft campaign from a file written by `campaigns export`."""
+    with open(file) as f:
+        document = json.load(f)
+    created = _run(lambda: get_client().campaigns.import_campaign(document, name=name))
+    print_success(f"Created draft: {created.name} ({created.id})")
+
+
 @campaigns.command("share")
 @click.argument("campaign_id")
 @click.option("--off", is_flag=True, help="Turn the public report page off instead")
@@ -391,7 +485,8 @@ def campaigns_preview(campaign_id: str, subject: str, body: str, lead_id: Option
 @click.option("--subject", required=True)
 @click.option("--body", required=True)
 @click.option("--html", "is_html", is_flag=True, help="Send as HTML")
-@click.option("--lead-id", default=None)
+@click.option("--lead-id", default=None,
+              help="Fill the variables as this lead (default: the campaign's first lead). It is not emailed or changed")
 @click.option("--yes", is_flag=True, help="Skip the confirmation")
 def campaigns_test_email(
     campaign_id: str, to_email: str, account_id: str, subject: str, body: str, is_html: bool,
@@ -405,7 +500,8 @@ def campaigns_test_email(
         is_html=is_html, lead_id=lead_id,
     ))
     if result.get("success"):
-        print_success(f"Sent ({result.get('message_id')})")
+        filled = result.get("filled_from_lead_id")
+        print_success(f"Sent ({result.get('message_id')})" + (f", variables filled as lead {filled}" if filled else ""))
     else:
         print_error(f"Not delivered: {result.get('error')}")
         sys.exit(1)
@@ -422,6 +518,24 @@ def campaigns_bulk_remove_leads(campaign_id: str, lead_ids: str, yes: bool) -> N
         click.confirm(f"Remove up to {len(ids)} leads from campaign {campaign_id}?", abort=True)
     result = _run(lambda: get_client().campaigns.bulk_remove_leads(campaign_id, ids))
     print_success(f"Removed {result.get('removed', 0)} leads")
+
+
+@campaigns.command("move-leads")
+@click.argument("campaign_id")
+@click.option("--to", "to_campaign_id", required=True, help="The campaign to move the leads to")
+@click.option("--lead-ids", required=True, help="Comma-separated lead IDs (up to 5,000)")
+@click.option("--yes", is_flag=True, help="Skip the confirmation")
+def campaigns_move_leads(campaign_id: str, to_campaign_id: str, lead_ids: str, yes: bool) -> None:
+    """Move leads from a campaign that is not active into another campaign. They start
+    the other campaign's sequence from step 1; blocked leads stay."""
+    ids = [i.strip() for i in lead_ids.split(",") if i.strip()]
+    if not yes:
+        click.confirm(f"Move up to {len(ids)} leads from {campaign_id} to {to_campaign_id}?", abort=True)
+    r = _run(lambda: get_client().campaigns.move_leads(campaign_id, to_campaign_id, ids))
+    print_success(
+        f"Moved {r.get('moved', 0)}; already there {r.get('already_in_target', 0)}; "
+        f"blocked {r.get('blocked', 0)}; not in the campaign {r.get('not_in_source', 0)}"
+    )
 
 
 @campaigns.command("activity")
@@ -455,6 +569,21 @@ def campaigns_activity(
          "Subject": lambda r: r.get("subject")},
     )
     click.echo(f"{result.get('total', 0)} events, page {result.get('page', page)}")
+
+
+@campaigns.command("sending-status")
+@click.argument("campaign_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_sending_status(campaign_id: str, as_json: bool) -> None:
+    """Why a campaign is or is not sending right now."""
+    result = _run(lambda: get_client().campaigns.sending_status(campaign_id))
+    if as_json:
+        print_json(result)
+        return
+    click.echo(f"  Status:        {result.get('status')}")
+    click.echo(f"  Can send now:  {'yes' if result.get('can_send_now') else 'no'}")
+    for reason in result.get("blocking_reasons", []):
+        click.echo(f"  - {reason.get('code')}: {reason.get('detail')}")
 
 
 @campaigns.command("cohorts")
@@ -516,3 +645,59 @@ def campaigns_lead_emails(campaign_id: str, lead_id: str, as_json: bool) -> None
         rows, ["Time", "Type", "Status", "Subject"],
         {col: (lambda r, k=k: r.get(k)) for col, k in (("Time", "created_at"), ("Type", "type"), ("Status", "status"), ("Subject", "subject"))},
     )
+
+
+def _print_approval(state: dict, as_json: bool) -> None:
+    if as_json:
+        print_json(state)
+        return
+    status = state.get("status") or "not requested"
+    click.echo(f"Approval required: {'yes' if state.get('required') else 'no'}")
+    click.echo(f"Status: {status}{' (copy changed since)' if status == 'approved' and not state.get('up_to_date') else ''}")
+    if state.get("decided_by"):
+        click.echo(f"By: {state['decided_by']} at {state.get('decided_at') or '-'}")
+    if state.get("note"):
+        click.echo(f"Note: {state['note']}")
+
+
+def _approval_call(fn, *args, as_json: bool, **kwargs) -> None:
+    try:
+        state = fn(*args, **kwargs)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    _print_approval(state, as_json)
+
+
+@campaigns.command("approval")
+@click.argument("campaign_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_approval(campaign_id: str, as_json: bool) -> None:
+    """Show whether the campaign's copy needs the client's approval, and its state."""
+    _approval_call(get_client().campaigns.get_approval, campaign_id, as_json=as_json)
+
+
+@campaigns.command("request-approval")
+@click.argument("campaign_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_request_approval(campaign_id: str, as_json: bool) -> None:
+    """Ask the client to approve the copy (the workspace's viewers are notified in the app)."""
+    _approval_call(get_client().campaigns.request_approval, campaign_id, as_json=as_json)
+
+
+@campaigns.command("approve")
+@click.argument("campaign_id")
+@click.option("--note", default=None, help="Optional note")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_approve(campaign_id: str, note: Optional[str], as_json: bool) -> None:
+    """Approve the campaign's copy as it is now."""
+    _approval_call(get_client().campaigns.decide_approval, campaign_id, "approved", note=note, as_json=as_json)
+
+
+@campaigns.command("request-changes")
+@click.argument("campaign_id")
+@click.option("--note", required=True, help="What should change (up to 2,000 characters)")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def campaigns_request_changes(campaign_id: str, note: str, as_json: bool) -> None:
+    """Ask for changes to the campaign's copy."""
+    _approval_call(get_client().campaigns.decide_approval, campaign_id, "changes_requested", note=note, as_json=as_json)

@@ -35,6 +35,19 @@ def verification_credits(as_json: bool) -> None:
         click.echo(f"  Expires:   {result.get('expires_at', result.get('expiresAt'))}")
 
 
+@verification.command("check")
+@click.argument("email")
+def verification_check(email: str) -> None:
+    """Show the last stored verification result for an address. Spends no credit."""
+    client = get_client()
+    try:
+        result = client.verification.get(email)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
 @verification.command("verify")
 @click.argument("email")
 @click.option("--lead-id", default=None, help="Persist result on this lead")

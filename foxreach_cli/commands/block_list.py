@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import sys
-from typing import Tuple
+from typing import Optional, Tuple
 
 import click
 
 from foxreach import FoxReachError
 
 from ..client_factory import get_client
-from ..output import print_error, print_json, print_success, print_table
+from ..output import print_detail, print_error, print_json, print_success, print_table
 
 
 @click.group("block-list")
@@ -66,6 +66,56 @@ def bl_remove(entry_ids: Tuple[str, ...]) -> None:
     client = get_client()
     try:
         deleted = client.block_list.bulk_remove(list(entry_ids))
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_success(f"Removed {deleted} entries.")
+
+
+@block_list.command("get")
+@click.argument("entry_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def bl_get(entry_id: str, as_json: bool) -> None:
+    """Show one block list entry."""
+    client = get_client()
+    try:
+        entry = client.block_list.get(entry_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(entry)
+        return
+    print_detail(entry, ["id", "kind", "value", "source", "note", "created_at"])
+
+
+@block_list.command("note")
+@click.argument("entry_id")
+@click.argument("text", required=False)
+@click.option("--clear", "clear_note", is_flag=True, help="Remove the note")
+def bl_note(entry_id: str, text: Optional[str], clear_note: bool) -> None:
+    """Set or clear the note on an entry."""
+    if clear_note == (text is not None):
+        print_error("Give the note text, or --clear.")
+        sys.exit(1)
+    client = get_client()
+    try:
+        client.block_list.update_note(entry_id, None if clear_note else text)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_success("Note cleared." if clear_note else "Note saved.")
+
+
+@block_list.command("clear")
+@click.option("--yes", "confirmed", is_flag=True, help="Skip the prompt")
+def bl_clear(confirmed: bool) -> None:
+    """Remove every entry from the block list. There is no undo: export first."""
+    if not confirmed:
+        click.confirm("Remove EVERY block list entry? Blocked addresses can be emailed again.", abort=True)
+    client = get_client()
+    try:
+        deleted = client.block_list.clear(confirm=True)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)

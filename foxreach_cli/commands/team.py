@@ -60,6 +60,18 @@ def workspace_members(page: int, limit: int, as_json: bool) -> None:
     print_meta(result.meta)
 
 
+@workspace.command("member")
+@click.argument("member_id")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def workspace_member(member_id: str, as_json: bool) -> None:
+    """Show one member (the id that `workspace members` lists)."""
+    m = _call(get_client().workspace.member, member_id)
+    if as_json:
+        print_json(m)
+        return
+    click.echo(f"  {m['id']}  {m.get('role', ''):7s}  {m.get('email', '')}  {m.get('name') or ''}")
+
+
 @workspace.command("invite")
 @click.argument("email")
 @click.option("--role", type=click.Choice(["member", "admin"]), default="member")

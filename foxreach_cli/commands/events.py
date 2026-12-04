@@ -41,3 +41,42 @@ def events_list(event_type: Optional[str], start_date: Optional[str], end_date: 
     for e in result.data:
         click.echo(f"  {(e.get('created_at') or '')[:19]}  {e.get('type', ''):32s}  {e['id']}")
     print_meta(result.meta)
+
+
+@events.command("get")
+@click.argument("event_id")
+def events_get(event_id: str) -> None:
+    """Show one stored event with its payload."""
+    client = get_client()
+    try:
+        result = client.events.get(event_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+def _summary(method: str, start_date: Optional[str], end_date: Optional[str]) -> None:
+    client = get_client()
+    try:
+        result = getattr(client.events, method)(start_date=start_date, end_date=end_date)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    print_json(result)
+
+
+@events.command("summary")
+@click.option("--from", "start_date", default=None, help="ISO 8601 time; default 30 days before --to")
+@click.option("--to", "end_date", default=None, help="ISO 8601 time; default now. At most 90 days")
+def events_summary(start_date: Optional[str], end_date: Optional[str]) -> None:
+    """Event counts by type and webhook delivery counts by status."""
+    _summary("summary", start_date, end_date)
+
+
+@events.command("summary-by-date")
+@click.option("--from", "start_date", default=None, help="ISO 8601 time; default 30 days before --to")
+@click.option("--to", "end_date", default=None, help="ISO 8601 time; default now. At most 90 days")
+def events_summary_by_date(start_date: Optional[str], end_date: Optional[str]) -> None:
+    """The same counts for each UTC day in the window."""
+    _summary("summary_by_date", start_date, end_date)

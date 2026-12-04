@@ -27,21 +27,38 @@ def leads() -> None:
 @click.option("--status", default=None, type=click.Choice(["active", "bounced", "unsubscribed", "replied"]))
 @click.option("--provider", default=None, type=click.Choice(LEAD_PROVIDERS), help="Recipient mail provider. gateway = behind a security gateway, unresolved = not checked yet")
 @click.option("--interest-status", default=None, type=click.Choice(INTEREST_STATUSES), help="Interest status")
-@click.option("--label-id", default=None, help="Only leads with this lead label")
+@click.option("--label-id", default=None, help="Only leads with this lead label (several ids comma separated)")
+@click.option("--label-match", default=None, type=click.Choice(["any", "all"]), help="With several label ids: any (default) or all of them")
+@click.option("--tags", default=None, help="Only leads with these tags (comma separated)")
+@click.option("--tag-match", default=None, type=click.Choice(["any", "all"]), help="With several --tags: any (default) or all of them")
+@click.option("--owner", "owner_user_id", default=None, help="Only leads assigned to this workspace member (user id)")
 @click.option("--page", default=1, type=int, help="Page number")
 @click.option("--limit", default=50, type=int, help="Results per page")
+@click.option("--all", "fetch_all", is_flag=True, help="Fetch every matching lead, walking pages with cursor pagination (--page is ignored)")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], page: int, limit: int, as_json: bool) -> None:
+def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], label_match: Optional[str], tags: Optional[str], tag_match: Optional[str], owner_user_id: Optional[str], page: int, limit: int, fetch_all: bool, as_json: bool) -> None:
     """List leads."""
     client = get_client()
+    filters = dict(search=search, status=status, email=email, provider=provider, interest_status=interest_status, label_id=label_id, label_match=label_match, tags=tags, tag_match=tag_match, owner_user_id=owner_user_id)
     try:
-        result = client.leads.list(page=page, page_size=limit, search=search, status=status, email=email, provider=provider, interest_status=interest_status, label_id=label_id)
+        if fetch_all:
+            leads_out, cursor = [], ""
+            while cursor is not None:
+                result = client.leads.list(page_size=limit, cursor=cursor, **filters)
+                leads_out.extend(result.data)
+                cursor = result.meta.next_cursor
+            result.data = leads_out
+        else:
+            result = client.leads.list(page=page, page_size=limit, **filters)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
 
     if as_json:
-        print_json({"data": [asdict(l) for l in result.data], "meta": asdict(result.meta)})
+        if fetch_all:
+            print_json({"data": [asdict(l) for l in result.data], "meta": {"count": len(result.data)}})
+        else:
+            print_json({"data": [asdict(l) for l in result.data], "meta": asdict(result.meta)})
         return
 
     if not result.data:
@@ -53,7 +70,10 @@ def leads_list(search: Optional[str], email: Optional[str], status: Optional[str
         ["ID", "Email", "First Name", "Last Name", "Company", "Status"],
         {"ID": "id", "Email": "email", "First Name": "first_name", "Last Name": "last_name", "Company": "company", "Status": "status"},
     )
-    print_meta(result.meta)
+    if fetch_all:
+        click.echo(f"\n{len(result.data)} leads")
+    else:
+        print_meta(result.meta)
 
 
 @leads.command("set-interest")
@@ -321,8 +341,10 @@ def leads_tags(as_json: bool) -> None:
 @leads.command("import")
 @click.option("--file", "file_path", required=True, type=click.Path(exists=True), help="Path to CSV file")
 @click.option("--mapping", required=True, help='JSON mapping of CSV columns to lead fields, e.g. {"Email": "email", "z123": "custom:p234"}. "custom:<name>" saves the column as a custom field with that name.')
+@click.option("--tag-existing", is_flag=True, default=False, help="Also add each row's tags to leads that are already active (they keep their tags)")
+@click.option("--fill-blank-fields", is_flag=True, default=False, help="Also fill the empty fields of leads that are already active from the file (never overwrites)")
 @click.option("--json", "as_json", is_flag=True, default=True, help="Output as JSON (default)")
-def leads_import(file_path: str, mapping: str, as_json: bool) -> None:
+def leads_import(file_path: str, mapping: str, tag_existing: bool, fill_blank_fields: bool, as_json: bool) -> None:
     """Bulk import leads from a CSV file. Requires write scope."""
     import csv
     import json as _json
@@ -361,28 +383,42 @@ def leads_import(file_path: str, mapping: str, as_json: bool) -> None:
         sys.exit(1)
 
     try:
-        result = client.leads.bulk_import(lead_objects)
+        extra: dict = {}
+        if tag_existing:
+            extra["tag_existing"] = True
+        if fill_blank_fields:
+            extra["fill_blank_fields"] = True
+        result = client.leads.bulk_import(lead_objects, **extra)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
-    print_json({
+    out = {
         "created": result.created,
         "restored": result.restored,
         "duplicates": result.duplicates,
         "errors": result.errors,
-    })
+    }
+    if tag_existing or fill_blank_fields:
+        out["tagged_existing"] = result.tagged_existing
+        out["filled_existing"] = result.filled_existing
+        out["left_existing"] = result.left_existing
+    print_json(out)
 
 
 def _selection_options(f):
     f = click.option("--filter-search", default=None, help="Select leads matching this text (email, name, company)")(f)
     f = click.option("--filter-status", default=None, type=click.Choice(["active", "bounced", "unsubscribed", "replied"]), help="Select leads with this status")(f)
     f = click.option("--filter-tags", default=None, help="Select leads carrying all of these tags (comma separated)")(f)
+    f = click.option("--filter-tag-match", default=None, type=click.Choice(["any", "all"]), help="With --filter-tags: all (default) or any of them")(f)
     f = click.option("--lead-id", "lead_ids", multiple=True, help="Lead ID, repeatable. Or use the --filter-* options, not both")(f)
     return f
 
 
-def _selection(lead_ids: tuple, filter_search: Optional[str], filter_status: Optional[str], filter_tags: Optional[str]) -> dict:
+def _selection(lead_ids: tuple, filter_search: Optional[str], filter_status: Optional[str], filter_tags: Optional[str],
+               filter_tag_match: Optional[str] = None) -> dict:
     flt = {k: v for k, v in {"search": filter_search, "status": filter_status, "tags": filter_tags}.items() if v}
+    if flt.get("tags") and filter_tag_match:
+        flt["tagMatch"] = filter_tag_match
     if bool(lead_ids) == bool(flt):
         print_error("Pass --lead-id (repeatable) or at least one --filter-* option, not both")
         sys.exit(1)
@@ -403,12 +439,12 @@ def _print_job(job, as_json: bool, done: str) -> None:
 @_selection_options
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_bulk_delete(lead_ids: tuple, filter_search, filter_status, filter_tags, yes: bool, as_json: bool) -> None:
+def leads_bulk_delete(lead_ids: tuple, filter_search, filter_status, filter_tags, filter_tag_match, yes: bool, as_json: bool) -> None:
     """Delete many leads and stop them in every campaign. Requires write scope.
 
     Irreversible for campaign membership: importing a lead again does not put
     it back in a campaign. Shows the campaigns affected first."""
-    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags, filter_tag_match)
     client = get_client()
     try:
         impact = client.leads.bulk_delete_impact(**selection)
@@ -429,9 +465,9 @@ def leads_bulk_delete(lead_ids: tuple, filter_search, filter_status, filter_tags
 @click.argument("tags", nargs=-1, required=True)
 @_selection_options
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_bulk_tag(tags: tuple, lead_ids: tuple, filter_search, filter_status, filter_tags, as_json: bool) -> None:
+def leads_bulk_tag(tags: tuple, lead_ids: tuple, filter_search, filter_status, filter_tags, filter_tag_match, as_json: bool) -> None:
     """Add TAGS to many leads. Requires write scope."""
-    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags, filter_tag_match)
     client = get_client()
     try:
         job = client.leads.bulk_tag(list(tags), **selection)
@@ -445,9 +481,9 @@ def leads_bulk_tag(tags: tuple, lead_ids: tuple, filter_search, filter_status, f
 @click.argument("tags", nargs=-1, required=True)
 @_selection_options
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_bulk_untag(tags: tuple, lead_ids: tuple, filter_search, filter_status, filter_tags, as_json: bool) -> None:
+def leads_bulk_untag(tags: tuple, lead_ids: tuple, filter_search, filter_status, filter_tags, filter_tag_match, as_json: bool) -> None:
     """Remove TAGS from many leads. Requires write scope."""
-    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags, filter_tag_match)
     client = get_client()
     try:
         job = client.leads.bulk_untag(list(tags), **selection)
@@ -457,13 +493,60 @@ def leads_bulk_untag(tags: tuple, lead_ids: tuple, filter_search, filter_status,
     _print_job(job, as_json, "Untagged")
 
 
+@leads.command("bulk-assign")
+@click.option("--owner", "owner_user_id", default=None, help="Workspace member (user id) to assign the leads to")
+@click.option("--unassign", is_flag=True, help="Clear the owner instead of setting one")
+@_selection_options
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_bulk_assign(owner_user_id: Optional[str], unassign: bool, lead_ids: tuple, filter_search, filter_status, filter_tags, filter_tag_match, as_json: bool) -> None:
+    """Assign many leads to a workspace member, or clear the owner with
+    --unassign. The owner is not the user who created the lead. Requires write scope."""
+    if bool(owner_user_id) == unassign:
+        print_error("Pass --owner <user id> or --unassign, not both")
+        sys.exit(1)
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags, filter_tag_match)
+    client = get_client()
+    try:
+        job = client.leads.bulk_assign(None if unassign else owner_user_id, **selection)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    _print_job(job, as_json, "Unassigned" if unassign else "Assigned")
+
+
+@leads.command("merge")
+@click.argument("primary_lead_id")
+@click.argument("secondary_lead_id")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def leads_merge(primary_lead_id: str, secondary_lead_id: str, yes: bool, as_json: bool) -> None:
+    """Merge SECONDARY_LEAD_ID into PRIMARY_LEAD_ID and delete the secondary. Requires write scope.
+
+    Campaign memberships, email history, replies, tags and labels move to the
+    primary; blank fields are filled from the secondary. Refused while a send
+    to either lead is in progress."""
+    if not yes:
+        click.confirm(f"Merge {secondary_lead_id} into {primary_lead_id} and delete {secondary_lead_id}?", abort=True)
+    client = get_client()
+    try:
+        result = client.leads.merge(primary_lead_id, secondary_lead_id)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+    if as_json:
+        print_json(result)
+        return
+    moved = result.get("moved", {})
+    print_success(f"Merged into {primary_lead_id}: {moved.get('campaign_leads', 0)} campaign memberships moved, {result.get('dropped', {}).get('campaign_leads', 0)} dropped")
+
+
 @leads.command("bulk-verify")
 @_selection_options
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_bulk_verify(lead_ids: tuple, filter_search, filter_status, filter_tags, as_json: bool) -> None:
+def leads_bulk_verify(lead_ids: tuple, filter_search, filter_status, filter_tags, filter_tag_match, as_json: bool) -> None:
     """Verify up to 10,000 leads in the background. Spends verification credits
     (one per good or bad verdict). Requires write scope."""
-    selection = _selection(lead_ids, filter_search, filter_status, filter_tags)
+    selection = _selection(lead_ids, filter_search, filter_status, filter_tags, filter_tag_match)
     client = get_client()
     try:
         job = client.leads.bulk_verify(**selection)
@@ -476,16 +559,22 @@ def leads_bulk_verify(lead_ids: tuple, filter_search, filter_status, filter_tags
 @leads.command("export")
 @click.option("--search", default=None, help="Match email, name or company")
 @click.option("--tags", default=None, help="Comma separated; a lead must carry all of them")
+@click.option("--tag-match", default=None, type=click.Choice(["any", "all"]), help="With several --tags: all (default) or any of them")
+@click.option("--status", default=None, type=click.Choice(["active", "bounced", "unsubscribed", "replied"]), help="Only leads with this status")
+@click.option("--provider", default=None, type=click.Choice(LEAD_PROVIDERS), help="Only leads on this mail provider")
+@click.option("--interest-status", default=None, type=click.Choice(INTEREST_STATUSES), help="Only leads with this interest status")
+@click.option("--label-id", default=None, help="Only leads with this lead label (several ids comma separated)")
+@click.option("--label-match", default=None, type=click.Choice(["any", "all"]), help="With several label ids: any (default) or all")
 @click.option("-o", "--output", type=click.Path(), default=None, help="Write the CSV to this file once the export is ready")
 @click.option("--wait/--no-wait", default=True, help="Wait for the export job and download it (default)")
 @click.option("--json", "as_json", is_flag=True, help="Output the job as JSON")
-def leads_export(search: Optional[str], tags: Optional[str], output: Optional[str], wait: bool, as_json: bool) -> None:
+def leads_export(search: Optional[str], tags: Optional[str], tag_match: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], label_match: Optional[str], output: Optional[str], wait: bool, as_json: bool) -> None:
     """Export leads to CSV (up to 100,000). Requires read scope."""
     import time
 
     client = get_client()
     try:
-        job = client.leads.export(search=search, tags=tags)
+        job = client.leads.export(search=search, tags=tags, tag_match=tag_match, status=status, provider=provider, interest_status=interest_status, label_id=label_id, label_match=label_match)
         if wait:
             for _ in range(120):
                 if job.status in ("completed", "failed"):

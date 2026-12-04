@@ -143,7 +143,7 @@ def templates_delete(template_id: str) -> None:
 @click.argument("share_category")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def templates_publish(template_id, share_description, share_category, as_json: bool) -> None:
-    """Publish a template: readable by anyone with its share link at once, listed in the gallery after approval. Requires write scope."""
+    """Publish a template to the gallery: its share link and listing work after FoxReach approves it. Requires write scope."""
     client = get_client()
     try:
         result = client.templates.publish(template_id, share_description, share_category)

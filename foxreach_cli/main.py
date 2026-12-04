@@ -92,8 +92,11 @@ from .commands.jobs import jobs
 from .commands.me import me
 from .commands.block_list import block_list
 from .commands.events import events
+from .commands.tags import tags
+from .commands.lead_lists import lead_lists
 from .commands.team import api_keys, workspace
 from .commands.audit_log import audit_log
+from .commands.notifications import notifications
 from .commands.agency import agency
 
 cli.add_command(leads)
@@ -116,9 +119,12 @@ cli.add_command(jobs)
 cli.add_command(me)
 cli.add_command(block_list)
 cli.add_command(events)
+cli.add_command(tags)
+cli.add_command(lead_lists)
 cli.add_command(workspace)
 cli.add_command(api_keys)
 cli.add_command(audit_log)
+cli.add_command(notifications)
 cli.add_command(agency)
 
 

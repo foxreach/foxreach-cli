@@ -35,8 +35,30 @@ def analytics_overview(as_json: bool) -> None:
         "total_accounts", "active_accounts",
         "total_campaigns", "active_campaigns",
         "total_leads", "total_sent", "total_replies",
-        "reply_rate", "account_health_avg",
+        "reply_rate", "tracked_sent", "open_rate", "account_health_avg",
     ])
+
+
+@analytics.command("campaigns")
+@click.option("--ids", required=True, help="Comma-separated campaign ids (up to 50)")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def analytics_campaigns(ids: str, as_json: bool) -> None:
+    """Stats for several campaigns in one call."""
+    client = get_client()
+    try:
+        result = client.analytics.campaigns(ids)
+    except FoxReachError as e:
+        print_error(str(e))
+        sys.exit(1)
+
+    if as_json:
+        print_json(result)
+        return
+
+    for c in result.get("campaigns", []):
+        click.echo(f"{c['id']}  {c['name']}  sent={c['sent']} replied={c['replied']} replyRate={c['replyRate']}% openRate={c['openRate']}")
+    for missing in result.get("notFound", []):
+        click.echo(f"not found: {missing}")
 
 
 @analytics.command("campaign")
@@ -56,7 +78,7 @@ def analytics_campaign(campaign_id: str, as_json: bool) -> None:
         return
 
     print_detail(stats, [
-        "sent", "delivered", "bounced", "replied", "opened",
+        "sent", "delivered", "bounced", "replied", "opened", "tracked_sent", "open_rate",
         "reply_rate", "bounce_rate",
     ])
 
