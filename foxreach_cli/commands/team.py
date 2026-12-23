@@ -94,9 +94,12 @@ def workspace_set_role(member_id: str, role: str) -> None:
 @click.argument("member_id")
 @click.confirmation_option(prompt="Remove this member and revoke the API keys they created here?")
 def workspace_remove(member_id: str) -> None:
-    """Remove a member. Revokes the API keys they created in this workspace."""
+    """Remove a member. Revokes the API keys they created in this workspace and unassigns their leads and open tasks here."""
     result = _call(get_client().workspace.remove_member, member_id)
-    print_success(f"Member removed; {result.get('revoked_keys', 0)} API key(s) revoked.")
+    print_success(
+        f"Member removed; {result.get('revoked_keys', 0)} API key(s) revoked, "
+        f"{result.get('unassigned_leads', 0)} lead(s) and {result.get('unassigned_tasks', 0)} open task(s) now unassigned."
+    )
 
 
 @workspace.command("invites")
@@ -156,6 +159,23 @@ def workspace_defaults(daily_limit, start_hour, start_minute, end_hour, end_minu
         return
     for key, value in data.items():
         click.echo(f"  {key}: {value}")
+
+
+@workspace.command("infra-issues")
+@click.option("--json", "as_json", is_flag=True, help="Output as JSON")
+def workspace_infra_issues(as_json: bool) -> None:
+    """Problems across many inboxes at once: a crowded sending IP, a blocklist listing, a spam-rate jump, a changed IP."""
+    data = _call(get_client().workspace.infra_issues)
+    if as_json:
+        print_json(data)
+        return
+    if not data:
+        click.echo("  No workspace-wide sending problems found. Spamhaus is not checked.")
+        return
+    for item in data:
+        click.echo(f"  [{item.get('severity')}] {item.get('title')}")
+        click.echo(f"    {item.get('message')}")
+        click.echo(f"    Fix: {item.get('how_to_fix') or item.get('howToFix')}")
 
 
 @click.group("api-keys")

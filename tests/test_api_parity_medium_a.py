@@ -101,3 +101,31 @@ def test_lead_labels_test_calls_the_sdk():
                           ["lead-labels", "test", "--body", "send pricing", "--from-email", "a@b.com"])
     assert result.exit_code == 0 and "interested" in result.output
     client.lead_labels.test.assert_called_once_with("send pricing", subject=None, from_email="a@b.com")
+
+
+def test_campaigns_update_forwards_sending_days():
+    client, result = _run("campaigns", lambda c: setattr(c.campaigns.update, "return_value", MagicMock(id="c1")),
+                          ["campaigns", "update", "c1", "--sending-days", "0,6"])
+    assert result.exit_code == 0, result.output
+    assert client.campaigns.update.call_args.args[1].sending_days == [0, 6]
+
+
+def test_campaigns_update_rejects_non_numeric_days():
+    client, result = _run("campaigns", lambda c: None, ["campaigns", "update", "c1", "--sending-days", "mon"])
+    assert result.exit_code == 1
+    client.campaigns.update.assert_not_called()
+
+
+def test_campaigns_list_sends_search_on_the_wire():
+    import httpx
+    import respx
+    from foxreach import FoxReach
+
+    base = "https://api.test.io/api/v1"
+    page = {"data": [], "meta": {"total": 0, "page": 1, "pageSize": 50, "totalPages": 0}}
+    with respx.mock:
+        route = respx.get(f"{base}/campaigns").mock(return_value=httpx.Response(200, json=page))
+        with patch("foxreach_cli.commands.campaigns.get_client", return_value=FoxReach(api_key="otr_test", base_url=base, max_retries=0)):
+            result = CliRunner().invoke(cli, ["campaigns", "list", "--search", "SaaS"])
+        assert result.exit_code == 0, result.output
+        assert dict(route.calls.last.request.url.params)["search"] == "SaaS"

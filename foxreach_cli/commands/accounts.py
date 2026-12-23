@@ -99,7 +99,7 @@ def accounts_delete(account_id: str) -> None:
 @click.option("--imap-port", required=True, type=int, help="IMAP port")
 @click.option("--provider", default="other", help="Provider (gmail/outlook/other)")
 @click.option("--display-name", default=None, help="Display name")
-@click.option("--daily-limit", default=None, type=int, help="Daily send limit")
+@click.option("--daily-limit", default=None, type=int, help="Daily send limit (default 15, the recommended limit; up to 30 for a highly warmed inbox)")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
 def accounts_create(
     email: str,
@@ -171,12 +171,19 @@ def accounts_update(
 @accounts.command("reconnect")
 @click.argument("account_id")
 @click.option("--password", required=True, hide_input=True, help="New app password")
+@click.option("--smtp-host", help="New SMTP host, if it changed")
+@click.option("--smtp-port", type=int, help="New SMTP port, if it changed")
+@click.option("--imap-host", help="New IMAP host, if it changed")
+@click.option("--imap-port", type=int, help="New IMAP port, if it changed")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def accounts_reconnect(account_id: str, password: str, as_json: bool) -> None:
-    """Reconnect an account with a new app password. Requires write scope."""
+def accounts_reconnect(account_id: str, password: str, smtp_host: Optional[str], smtp_port: Optional[int],
+                       imap_host: Optional[str], imap_port: Optional[int], as_json: bool) -> None:
+    """Reconnect an account with a new app password, and new mail servers if they changed. Requires write scope."""
+    servers = {"smtp_host": smtp_host, "smtp_port": smtp_port, "imap_host": imap_host, "imap_port": imap_port}
     client = get_client()
     try:
-        account = client.email_accounts.reconnect(account_id, ReconnectRequest(password=password))
+        account = client.email_accounts.reconnect(account_id, ReconnectRequest(
+            password=password, **{k: v for k, v in servers.items() if v is not None}))
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -190,16 +197,21 @@ def accounts_reconnect(account_id: str, password: str, as_json: bool) -> None:
 @accounts.command("enable-warmup")
 @click.argument("account_id")
 @click.option("--restart", is_flag=True, help="Start the ramp over at day 0 instead of resuming it")
+@click.option("--current-per-day", type=click.IntRange(1, 50), default=None,
+              help="Already warmed up: warmup emails per day the mailbox sends now. The ramp starts there")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def accounts_enable_warmup(account_id: str, restart: bool, as_json: bool) -> None:
+def accounts_enable_warmup(account_id: str, restart: bool, current_per_day: Optional[int], as_json: bool) -> None:
     """Enable warmup for an account. An account that warmed before resumes its
-    ramp where it stopped; --restart starts over. Requires write scope."""
+    ramp where it stopped; --restart starts over; --current-per-day N starts the
+    ramp at N a day. Requires write scope."""
     client = get_client()
     try:
+        kwargs = {}
         if restart:
-            account = client.email_accounts.enable_warmup(account_id, restart=True)
-        else:
-            account = client.email_accounts.enable_warmup(account_id)
+            kwargs["restart"] = True
+        if current_per_day is not None:
+            kwargs["current_per_day"] = current_per_day
+        account = client.email_accounts.enable_warmup(account_id, **kwargs)
     except FoxReachError as e:
         print_error(str(e))
         sys.exit(1)
@@ -213,6 +225,7 @@ def accounts_enable_warmup(account_id: str, restart: bool, as_json: bool) -> Non
             "started": "started at day 0",
             "resumed": "resumed at day {day}",
             "restarted": "started over at day 0",
+            "preset": "started at day {day} of the ramp",
         }.get(outcome.get("action"))
         if what and outcome.get("action") == "resumed" and outcome.get("step_back"):
             what += " (stepped back after more than 30 days without warmup sends)"

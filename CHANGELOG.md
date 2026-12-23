@@ -1,6 +1,35 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-23
+
+Requires `foxreach>=0.8.0`.
+
+### Read before you update
+
+- `leads import` takes off the `'` that FoxReach's CSV exports write before a value that starts with `=`, `+`, `-` or `@`, so a phone number such as `'+4420...` arrives as `+4420...`. 0.7.0 imported the `'` with it.
+- `leads import` prints more keys: `blocked`, `error_details` and `skipped_no_email`. Rows whose email is only spaces are counted there and no longer sent.
+- `campaigns list-leads` and `campaigns list-accounts` have the columns Lead ID and Account ID instead of ID.
+- The `crm` commands answer "not found" in a workspace where the feature is switched off.
+
+### Fixed
+
+- `leads import` prints why rows failed (`error_details`, the API returns the first 100; `lines` has the line numbers of that address in the file), how many were skipped because the address or domain is on the block list (`blocked`), and how many rows of the file have no email (`skipped_no_email`, with their line numbers on stderr). Before, rows without an email were dropped without a word.
+- `leads import` and `verification verify-bulk` lost the first column of a file saved by Excel as "CSV UTF-8" (byte order mark).
+- `leads import --tag-existing` / `--fill-blank-fields` printed 0 for `tagged_existing`, `filled_existing` and `left_existing`.
+- Values that were read under the wrong name now print: the lead and campaign counts `leads bulk-delete` shows before it asks (they were always 0), `campaigns count` per status, `inbox drafts list|get|send`, the text of `copy rewrite`, and the trial end date in `me`. `analytics campaigns` no longer stops with an error.
+- `campaigns list-leads` and `campaigns list-accounts` printed empty rows. They now show the lead id or account id with the email.
+- `lead-finder saved-searches` shows the matches of the last run (the column was always empty). `--json` has the number as `lastTotal`, and still as `lastCount`.
+
+### Added
+
+- `leads export --stage <stage id>` exports only leads in one CRM pipeline stage (`none` for leads in no stage), and `--owner <user id>` only leads assigned to one workspace member (`unassigned` for leads with no owner).
+- `leads list --stage <stage id>` (`none` for leads in no pipeline stage).
+- `campaigns list --search` and `campaigns update --sending-days`.
+- `accounts reconnect ID --smtp-host --smtp-port --imap-host --imap-port`: new mail servers for an account.
+- `accounts enable-warmup ID --current-per-day N` for an already warmed up mailbox: the ramp starts at N warmup emails a day instead of day 0.
+- `workspace infra-issues`: sending problems across many inboxes of the workspace and how to fix them. It finds none while the feature is switched off.
+- `workspace remove` also prints how many leads and open tasks the member had, now assigned to nobody.
+- `crm stages list`, `crm pipeline [--search --owner --interest-status --limit-per-stage]`, `crm tasks list [--lead-id --status --assignee --limit --page --all]` (says how many tasks there are in all), `crm tasks create --lead-id --title [--due --assignee]` and `crm tasks complete <task id>` for the CRM pipeline.
 
 ## [0.7.0] - 2026-12-04
 
@@ -35,7 +64,7 @@ Needs `foxreach>=0.7.0`.
 - `campaigns approval ID`, `request-approval ID`, `approve ID [--note]` and `request-changes ID --note`: read and decide a campaign's copy approval. `agency set-copy-approval CLIENT_ID on|off` makes a client's campaigns wait for that approval. Needs the Python SDK with the copy approval methods.
 - `agency inbox --page --page-size --client --category --unread`: replies across every client workspace, newest first, with the client name on each row. Read only, nothing is marked read. Needs the Python SDK with `agency.list_inbox`.
 - `agency team invites` and `agency team cancel-invite EMAIL`: pending invites to people with no FoxReach account. `agency team invite EMAIL` now emails an invite when no account uses the email (it used to refuse). Team writes need a key with the admin scope created by the agency owner.
-- `leads import --tag-existing` and `--fill-blank-fields`: add each row's tags to leads that are already active (they keep their tags), and fill their empty fields from the file without overwriting anything. With either flag the output also shows `tagged_existing`, `filled_existing` and `left_existing`. Needs the Python SDK with these options.
+- `leads import --tag-existing` and `--fill-blank-fields`: add each row's tags to leads that are already active (they keep their tags), and fill their empty fields from the file without overwriting anything. With either flag the output also shows `tagged_existing`, `filled_existing` and `left_existing` (always 0 in 0.7.0, fixed in 0.8.0). Needs the Python SDK with these options.
 
 ### Changed
 
@@ -57,6 +86,8 @@ Needs `foxreach>=0.7.0`.
 - `leads list --all`: every matching lead, read page by page with cursor pagination (`--limit` is the page size). Needs the SDK release that adds cursor pagination.
 - `agency set-send-cap CLIENT_ID MONTHLY_CAP | --remove`: cap the campaign emails a client workspace may send per month. Needs a key created by the agency owner.
 - `notifications list|counts|unread-count|read` for the in-app notification feed.
+- `--track-opens`, `--track-opens-first-step` and `--track-clicks` (each with a `--no-` form) on `campaigns create` and `update`.
+- `--tags`, `--tag-match` and `--label-match` on `leads list`; `--status`, `--provider`, `--interest-status`, `--label-id`, `--label-match` and `--tag-match` on `leads export`; `--tags` and `--tag-match` on `campaigns list-leads`; `--filter-tag-match` on the bulk lead commands.
 
 ## [0.6.0] - 2026-11-04
 

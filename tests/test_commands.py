@@ -348,6 +348,18 @@ class TestAccountsExtendedCommands:
         assert result.exit_code == 0, result.output
         client.email_accounts.enable_warmup.assert_called_once_with("acc_1", restart=True)
 
+    def test_enable_warmup_current_per_day_is_passed(self):
+        runner = CliRunner()
+        with patch("foxreach_cli.commands.accounts.get_client") as mock_gc:
+            client = _make_client()
+            client.email_accounts.enable_warmup.return_value = _account()
+            mock_gc.return_value = client
+            result = runner.invoke(cli, ["accounts", "enable-warmup", "acc_1", "--current-per-day", "12"])
+        assert result.exit_code == 0, result.output
+        client.email_accounts.enable_warmup.assert_called_once_with("acc_1", current_per_day=12)
+        bad = runner.invoke(cli, ["accounts", "enable-warmup", "acc_1", "--current-per-day", "51"])
+        assert bad.exit_code != 0
+
     def test_enable_warmup_prints_the_outcome(self):
         from dataclasses import replace
         runner = CliRunner()
@@ -957,9 +969,10 @@ class TestLeadsBulkCommands:
         client = _make_client()
         client.leads.export.return_value = Job(id="j1", type="lead_export", status="pending")
         with patch("foxreach_cli.commands.leads.get_client", return_value=client):
-            result = CliRunner().invoke(cli, ["leads", "export", "--no-wait", "--status", "active", "--interest-status", "interested", "--label-id", "l1,l2", "--label-match", "all"])
+            result = CliRunner().invoke(cli, ["leads", "export", "--no-wait", "--status", "active", "--interest-status", "interested", "--label-id", "l1,l2", "--label-match", "all", "--owner", "u1", "--stage", "none"])
         assert result.exit_code == 0, result.output
         kw = client.leads.export.call_args.kwargs
+        assert kw["owner_user_id"] == "u1" and kw["pipeline_stage_id"] == "none"
         assert (kw["status"], kw["interest_status"], kw["label_id"], kw["label_match"]) == ("active", "interested", "l1,l2", "all")
 
     def test_selection_is_required_and_exclusive(self):
@@ -972,7 +985,7 @@ class TestLeadsBulkCommands:
 
     def test_bulk_delete_previews_then_asks(self):
         client = _make_client()
-        client.leads.bulk_delete_impact.return_value = {"leadCount": 1, "leadsInCampaigns": 1,
+        client.leads.bulk_delete_impact.return_value = {"lead_count": 1, "leads_in_campaigns": 1,
                                                           "campaigns": [{"name": "Q4", "status": "active", "leads": 1}]}
         client.leads.bulk_delete.return_value = self._job(result={"deleted": 1})
         with patch("foxreach_cli.commands.leads.get_client", return_value=client):

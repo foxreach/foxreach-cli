@@ -133,11 +133,11 @@ def _pyproject() -> str:
 def test_version_sources_agree():
     match = re.search(r'^version\s*=\s*"([^"]+)"', _pyproject(), re.MULTILINE)
     assert match is not None
-    assert match.group(1) == foxreach_cli.__version__ == "0.7.0"
+    assert match.group(1) == foxreach_cli.__version__ == "0.8.0"
 
 
 def test_requires_sdk_with_these_fixes():
-    assert '"foxreach>=0.7.0"' in _pyproject()
+    assert '"foxreach>=0.8.0"' in _pyproject()
 
 
 JOB = {
@@ -281,3 +281,12 @@ def test_workspace_invite_and_api_keys_create_send_the_right_bodies():
     defaults = respx.patch(f"{BASE}/workspace/defaults").mock(return_value=httpx.Response(200, json={"data": {"daily_limit": 40}}))
     result = _run("team", ["workspace", "defaults", "--daily-limit", "40"])
     assert result.exit_code == 0 and _body(defaults) == {"dailyLimit": 40}
+
+
+@respx.mock
+def test_workspace_infra_issues_reads_the_list():
+    route = respx.get(f"{BASE}/workspace/infra-issues").mock(return_value=httpx.Response(200, json={"data": [
+        {"severity": "warning", "title": "Your sending IP changed", "message": "m", "howToFix": "Start slow."}]}))
+    result = _run("team", ["workspace", "infra-issues"])
+    assert result.exit_code == 0 and route.called
+    assert "Your sending IP changed" in result.output

@@ -293,7 +293,7 @@ def inbox_drafts_list(campaign: Optional[str], category: Optional[str], account:
         click.echo("No drafts waiting.")
         return
     for d in result.data:
-        click.echo(f"  {d['id']}  {d.get('fromEmail', ''):32s}  {d.get('subject') or ''}")
+        click.echo(f"  {d['id']}  {d.get('from_email') or '':32s}  {d.get('subject') or ''}")
     print_meta(result.meta)
 
 
@@ -306,9 +306,9 @@ def inbox_drafts_get(reply_id: str, as_json: bool) -> None:
     if as_json:
         print_json(draft)
         return
-    click.echo(f"  Status:  {draft.get('draftReplyStatus')}  action={draft.get('draftReplyAction')}")
+    click.echo(f"  Status:  {draft.get('draft_reply_status')}  action={draft.get('draft_reply_action')}")
     click.echo("")
-    click.echo(draft.get("draftReply") or "")
+    click.echo(draft.get("draft_reply") or "")
 
 
 @inbox_drafts.command("edit")
@@ -333,10 +333,10 @@ def inbox_drafts_send(reply_id: str, as_json: bool) -> None:
     if as_json:
         print_json(result)
         return
-    if result.get("alreadySent"):
-        print_success(f"Already sent ({result.get('messageId')}). Nothing was sent now.")
+    if result.get("already_sent"):
+        print_success(f"Already sent ({result.get('message_id')}). Nothing was sent now.")
     else:
-        print_success(f"Sent ({result.get('messageId')}).")
+        print_success(f"Sent ({result.get('message_id')}).")
 
 
 @inbox_drafts.command("regenerate")

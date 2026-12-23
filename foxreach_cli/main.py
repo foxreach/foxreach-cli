@@ -98,6 +98,7 @@ from .commands.team import api_keys, workspace
 from .commands.audit_log import audit_log
 from .commands.notifications import notifications
 from .commands.agency import agency
+from .commands.crm import crm
 
 cli.add_command(leads)
 cli.add_command(lead_labels)
@@ -126,6 +127,7 @@ cli.add_command(api_keys)
 cli.add_command(audit_log)
 cli.add_command(notifications)
 cli.add_command(agency)
+cli.add_command(crm)
 
 
 def main() -> None:

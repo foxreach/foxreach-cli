@@ -38,6 +38,17 @@ foxreach leads get cld_abc123
 foxreach leads create --email jane@example.com --first-name Jane --company "Acme"
 foxreach leads update cld_abc123 --company "New Corp"
 foxreach leads delete cld_abc123
+foxreach leads list --stage none                # leads in no pipeline stage
+```
+
+### CRM pipeline
+
+```bash
+foxreach crm stages list
+foxreach crm pipeline --limit-per-stage 10
+foxreach crm tasks list --status overdue
+foxreach crm tasks create --lead-id cld_abc123 --title "Call back" --due 2026-12-15T09:00:00Z
+foxreach crm tasks complete tsk_123
 ```
 
 ### Campaigns

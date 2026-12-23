@@ -7,7 +7,7 @@ from click.testing import CliRunner
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from foxreach.types import EmailAccount
+from foxreach.types import EmailAccount, ReconnectRequest
 from foxreach_cli.main import cli
 
 
@@ -43,3 +43,17 @@ def test_campaigns_calls_the_sdk_and_prints_the_list():
     assert r.exit_code == 0, r.output
     client.email_accounts.campaigns.assert_called_once_with("cea_1")
     assert "Q4" in r.output
+
+
+def test_reconnect_passes_new_mail_servers_only_when_given():
+    client = MagicMock()
+    client.email_accounts.reconnect.return_value = EmailAccount(id="cea_1", email="a@x.test")
+    with patch("foxreach_cli.commands.accounts.get_client", return_value=client):
+        r = CliRunner().invoke(cli, ["accounts", "reconnect", "cea_1", "--password", "p"])
+        assert r.exit_code == 0, r.output
+        assert client.email_accounts.reconnect.call_args.args == ("cea_1", ReconnectRequest(password="p"))
+        r = CliRunner().invoke(cli, ["accounts", "reconnect", "cea_1", "--password", "p", "--smtp-host", "smtp.new.test",
+                                     "--smtp-port", "465"])
+        assert r.exit_code == 0, r.output
+        assert client.email_accounts.reconnect.call_args.args == (
+            "cea_1", ReconnectRequest(password="p", smtp_host="smtp.new.test", smtp_port=465))

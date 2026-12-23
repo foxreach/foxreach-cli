@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import sys
 from dataclasses import asdict
 from typing import Optional
@@ -29,17 +30,18 @@ def leads() -> None:
 @click.option("--interest-status", default=None, type=click.Choice(INTEREST_STATUSES), help="Interest status")
 @click.option("--label-id", default=None, help="Only leads with this lead label (several ids comma separated)")
 @click.option("--label-match", default=None, type=click.Choice(["any", "all"]), help="With several label ids: any (default) or all of them")
-@click.option("--tags", default=None, help="Only leads with these tags (comma separated)")
+@click.option("--tags", default=None, help="Only leads with these tags (comma separated, a name with a comma in double quotes)")
 @click.option("--tag-match", default=None, type=click.Choice(["any", "all"]), help="With several --tags: any (default) or all of them")
-@click.option("--owner", "owner_user_id", default=None, help="Only leads assigned to this workspace member (user id)")
+@click.option("--owner", "owner_user_id", default=None, help="Only leads assigned to this workspace member (user id), or unassigned")
+@click.option("--stage", "pipeline_stage_id", default=None, help="Only leads in this CRM pipeline stage (stage id), or none for unstaged leads")
 @click.option("--page", default=1, type=int, help="Page number")
 @click.option("--limit", default=50, type=int, help="Results per page")
 @click.option("--all", "fetch_all", is_flag=True, help="Fetch every matching lead, walking pages with cursor pagination (--page is ignored)")
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], label_match: Optional[str], tags: Optional[str], tag_match: Optional[str], owner_user_id: Optional[str], page: int, limit: int, fetch_all: bool, as_json: bool) -> None:
+def leads_list(search: Optional[str], email: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], label_match: Optional[str], tags: Optional[str], tag_match: Optional[str], owner_user_id: Optional[str], pipeline_stage_id: Optional[str], page: int, limit: int, fetch_all: bool, as_json: bool) -> None:
     """List leads."""
     client = get_client()
-    filters = dict(search=search, status=status, email=email, provider=provider, interest_status=interest_status, label_id=label_id, label_match=label_match, tags=tags, tag_match=tag_match, owner_user_id=owner_user_id)
+    filters = dict(search=search, status=status, email=email, provider=provider, interest_status=interest_status, label_id=label_id, label_match=label_match, tags=tags, tag_match=tag_match, owner_user_id=owner_user_id, pipeline_stage_id=pipeline_stage_id)
     try:
         if fetch_all:
             leads_out, cursor = [], ""
@@ -338,6 +340,12 @@ def leads_tags(as_json: bool) -> None:
     print_table(tags, ["Name", "Count"], {"Name": "name", "Count": "count"})
 
 
+def _with_lines(detail: dict, lines_of: dict) -> dict:
+    """A failed row with its line in the file; all of them when the address is there more than once."""
+    lines = lines_of.get(str(detail.get("email") or "").strip().lower())
+    return {**detail, "lines": lines} if lines else detail
+
+
 @leads.command("import")
 @click.option("--file", "file_path", required=True, type=click.Path(exists=True), help="Path to CSV file")
 @click.option("--mapping", required=True, help='JSON mapping of CSV columns to lead fields, e.g. {"Email": "email", "z123": "custom:p234"}. "custom:<name>" saves the column as a custom field with that name.')
@@ -357,23 +365,29 @@ def leads_import(file_path: str, mapping: str, tag_existing: bool, fill_blank_fi
         sys.exit(1)
 
     lead_objects = []
+    no_email: list = []  # line numbers in the file
+    lines_of: dict = {}  # address -> its line numbers in the file
     try:
-        with open(file_path, newline="", encoding="utf-8") as f:
+        with open(file_path, newline="", encoding="utf-8-sig") as f:
             reader = csv.DictReader(f)
             for row in reader:
                 kwargs: dict = {}
                 custom: dict = {}
                 for csv_col, sdk_field in col_map.items():
                     if csv_col in row and row[csv_col]:
+                        # FoxReach exports write "'" before + - = @ so a spreadsheet does not run the cell.
+                        value = re.sub(r"^'(?=[=+\-@\t\r])", "", row[csv_col])
                         if str(sdk_field).startswith("custom:"):
-                            custom[sdk_field[len("custom:"):].strip()] = row[csv_col]
+                            custom[sdk_field[len("custom:"):].strip()] = value
                         else:
-                            kwargs[sdk_field] = row[csv_col]
+                            kwargs[sdk_field] = value
                 if custom:
                     kwargs["custom_fields"] = custom
-                if "email" not in kwargs:
+                if not kwargs.get("email", "").strip():
+                    no_email.append(reader.line_num)
                     continue
                 lead_objects.append(LeadCreate(**kwargs))
+                lines_of.setdefault(kwargs["email"].strip().lower(), []).append(reader.line_num)
     except Exception as e:
         print_error(f"Error reading CSV: {e}")
         sys.exit(1)
@@ -397,12 +411,21 @@ def leads_import(file_path: str, mapping: str, tag_existing: bool, fill_blank_fi
         "restored": result.restored,
         "duplicates": result.duplicates,
         "errors": result.errors,
+        "blocked": result.blocked,
+        "error_details": [_with_lines(d, lines_of) for d in result.error_details],
+        "skipped_no_email": len(no_email),
     }
     if tag_existing or fill_blank_fields:
         out["tagged_existing"] = result.tagged_existing
         out["filled_existing"] = result.filled_existing
         out["left_existing"] = result.left_existing
     print_json(out)
+    if no_email:
+        lines = ", ".join(map(str, no_email[:20])) + (" and more" if len(no_email) > 20 else "")
+        what = "1 row without an email was" if len(no_email) == 1 else f"{len(no_email)} rows without an email were"
+        click.echo(f"{what} skipped: line {lines}", err=True)
+    if result.errors > len(result.error_details):
+        click.echo(f"error_details has the first {len(result.error_details)} of {result.errors} failed rows.", err=True)
 
 
 def _selection_options(f):
@@ -449,7 +472,7 @@ def leads_bulk_delete(lead_ids: tuple, filter_search, filter_status, filter_tags
     try:
         impact = client.leads.bulk_delete_impact(**selection)
         if not as_json:
-            click.echo(f"{impact.get('leadCount', 0)} leads selected, {impact.get('leadsInCampaigns', 0)} still running in campaigns:")
+            click.echo(f"{impact.get('lead_count', 0)} leads selected, {impact.get('leads_in_campaigns', 0)} still running in campaigns:")
             for c in impact.get("campaigns", []):
                 click.echo(f"  {c.get('name')} ({c.get('status')}): {c.get('leads')} leads")
         if not yes:
@@ -565,16 +588,18 @@ def leads_bulk_verify(lead_ids: tuple, filter_search, filter_status, filter_tags
 @click.option("--interest-status", default=None, type=click.Choice(INTEREST_STATUSES), help="Only leads with this interest status")
 @click.option("--label-id", default=None, help="Only leads with this lead label (several ids comma separated)")
 @click.option("--label-match", default=None, type=click.Choice(["any", "all"]), help="With several label ids: any (default) or all")
+@click.option("--owner", "owner_user_id", default=None, help="Only leads assigned to this workspace member (user id), or unassigned")
+@click.option("--stage", "pipeline_stage_id", default=None, help="Only leads in this pipeline stage (stage id), or none for leads in no stage")
 @click.option("-o", "--output", type=click.Path(), default=None, help="Write the CSV to this file once the export is ready")
 @click.option("--wait/--no-wait", default=True, help="Wait for the export job and download it (default)")
 @click.option("--json", "as_json", is_flag=True, help="Output the job as JSON")
-def leads_export(search: Optional[str], tags: Optional[str], tag_match: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], label_match: Optional[str], output: Optional[str], wait: bool, as_json: bool) -> None:
+def leads_export(search: Optional[str], tags: Optional[str], tag_match: Optional[str], status: Optional[str], provider: Optional[str], interest_status: Optional[str], label_id: Optional[str], label_match: Optional[str], owner_user_id: Optional[str], pipeline_stage_id: Optional[str], output: Optional[str], wait: bool, as_json: bool) -> None:
     """Export leads to CSV (up to 100,000). Requires read scope."""
     import time
 
     client = get_client()
     try:
-        job = client.leads.export(search=search, tags=tags, tag_match=tag_match, status=status, provider=provider, interest_status=interest_status, label_id=label_id, label_match=label_match)
+        job = client.leads.export(search=search, tags=tags, tag_match=tag_match, status=status, provider=provider, interest_status=interest_status, label_id=label_id, label_match=label_match, owner_user_id=owner_user_id, pipeline_stage_id=pipeline_stage_id)
         if wait:
             for _ in range(120):
                 if job.status in ("completed", "failed"):

@@ -201,7 +201,8 @@ def lf_saved_searches(as_json: bool) -> None:
         sys.exit(1)
 
     if as_json:
-        print_json([{"id": i.id, "name": i.name, "lastCount": i.last_count} for i in items])
+        # last_count is the SDK's older name for last_total; SDK 0.6.0 has only that.
+        print_json([{"id": i.id, "name": i.name, "lastTotal": i.last_count, "lastCount": i.last_count} for i in items])
         return
 
     if not items:

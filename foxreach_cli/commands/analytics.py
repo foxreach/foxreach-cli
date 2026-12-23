@@ -8,7 +8,7 @@ import click
 from foxreach import FoxReachError
 
 from ..client_factory import get_client
-from ..output import print_detail, print_error, print_json, print_table
+from ..output import print_detail, print_error, print_json
 
 
 @click.group()
@@ -56,8 +56,8 @@ def analytics_campaigns(ids: str, as_json: bool) -> None:
         return
 
     for c in result.get("campaigns", []):
-        click.echo(f"{c['id']}  {c['name']}  sent={c['sent']} replied={c['replied']} replyRate={c['replyRate']}% openRate={c['openRate']}")
-    for missing in result.get("notFound", []):
+        click.echo(f"{c['id']}  {c['name']}  sent={c['sent']} replied={c['replied']} replyRate={c['reply_rate']}% openRate={c['open_rate']}")
+    for missing in result.get("not_found", []):
         click.echo(f"not found: {missing}")
 
 
@@ -81,14 +81,6 @@ def analytics_campaign(campaign_id: str, as_json: bool) -> None:
         "sent", "delivered", "bounced", "replied", "opened", "tracked_sent", "open_rate",
         "reply_rate", "bounce_rate",
     ])
-
-    if stats.daily_stats:
-        click.echo("\nDaily Stats:")
-        print_table(
-            stats.daily_stats,
-            ["Date", "Sent", "Delivered", "Bounced", "Replied", "Opened"],
-            {"Date": "date", "Sent": "sent", "Delivered": "delivered", "Bounced": "bounced", "Replied": "replied", "Opened": "opened"},
-        )
 
 
 @analytics.command("account")

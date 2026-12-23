@@ -68,4 +68,4 @@ def copy_rewrite(subject: str, body: Optional[str], body_file: Optional[str], se
         return
     click.echo(f"  Subject:  {result.get('subject')}")
     click.echo("")
-    click.echo(result.get("bodyText", ""))
+    click.echo(result.get("body_text", ""))

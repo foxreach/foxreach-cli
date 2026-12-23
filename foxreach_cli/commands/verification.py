@@ -87,7 +87,7 @@ def verification_verify_bulk(
     drop_qualities = {q.strip().lower() for q in (drop_filter or "").split(",") if q.strip()}
 
     # Read input rows preserving order + columns.
-    with open(input_path, newline="", encoding="utf-8") as fh:
+    with open(input_path, newline="", encoding="utf-8-sig") as fh:
         reader = csv.DictReader(fh)
         if email_column not in (reader.fieldnames or []):
             print_error(f"input CSV is missing column '{email_column}'. Columns: {reader.fieldnames}")

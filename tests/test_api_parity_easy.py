@@ -134,7 +134,7 @@ def test_campaigns_leads_export_prints_or_writes_the_csv(tmp_path):
 def test_campaigns_list_lead_email_and_count():
     client, result = _run(
         "campaigns",
-        lambda c: setattr(c.campaigns.count, "return_value", {"total": 2, "active": 1, "byStatus": {"draft": 1, "active": 1}}),
+        lambda c: setattr(c.campaigns.count, "return_value", {"total": 2, "active": 1, "by_status": {"draft": 1, "active": 1}}),
         ["campaigns", "count"],
     )
     assert result.exit_code == 0 and "Total: 2" in result.output and "draft: 1" in result.output
@@ -144,10 +144,10 @@ def test_campaigns_list_lead_email_and_count():
 
 
 def test_analytics_campaigns_passes_ids_and_prints_rows():
-    rec = {"id": "c1", "name": "Q1", "sent": 10, "replied": 1, "replyRate": 10.0, "openRate": None}
+    rec = {"id": "c1", "name": "Q1", "sent": 10, "replied": 1, "reply_rate": 10.0, "open_rate": None}
     client, result = _run(
         "analytics",
-        lambda c: setattr(c.analytics.campaigns, "return_value", {"campaigns": [rec], "notFound": ["zz"]}),
+        lambda c: setattr(c.analytics.campaigns, "return_value", {"campaigns": [rec], "not_found": ["zz"]}),
         ["analytics", "campaigns", "--ids", "c1,zz"],
     )
     assert result.exit_code == 0, result.output

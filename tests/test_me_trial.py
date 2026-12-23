@@ -27,7 +27,7 @@ def _run(trial):
 
 def test_a_running_trial_gets_its_own_line():
     r = _run({"kind": "no_card", "plan": "growth", "interval": "monthly", "state": "running",
-              "endsAt": "2026-11-25T12:00:00+00:00"})
+              "ends_at": "2026-11-25T12:00:00+00:00"})
     assert r.exit_code == 0, r.output
     assert "Trial:      growth (monthly, no card), ends 2026-11-25" in r.output
 

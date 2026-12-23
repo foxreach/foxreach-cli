@@ -20,7 +20,7 @@ def print_json(data: Any) -> None:
 
 
 def print_table(rows: Sequence[Any], columns: List[str], field_map: Optional[Dict[str, Any]] = None) -> None:
-    """Print a rich table. field_map maps column headers to dataclass field names or callables."""
+    """Print a rich table. field_map maps column headers to field names (dataclass or dict rows) or callables."""
     table = Table(show_header=True, header_style="bold cyan")
     for col in columns:
         table.add_column(col)
@@ -31,6 +31,8 @@ def print_table(rows: Sequence[Any], columns: List[str], field_map: Optional[Dic
             getter = (field_map or {}).get(col, col.lower().replace(" ", "_"))
             if callable(getter):
                 val = getter(row)
+            elif isinstance(row, dict):
+                val = row.get(getter, "")
             else:
                 val = getattr(row, getter, "") if hasattr(row, getter) else ""
             values.append(str(val) if val is not None else "")

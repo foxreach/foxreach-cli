@@ -22,13 +22,16 @@ def campaigns() -> None:
 @click.option("--status", default=None, type=click.Choice(["draft", "active", "paused", "completed"]))
 @click.option("--lead-email", default=None, help="Only campaigns containing this lead email")
 @click.option("--tag-id", default=None, help="Only campaigns carrying this campaign tag")
+@click.option("--search", default=None, help="Only campaigns whose name contains this text")
 @click.option("--page", default=1, type=int)
 @click.option("--limit", default=50, type=int)
 @click.option("--json", "as_json", is_flag=True, help="Output as JSON")
-def campaigns_list(status: Optional[str], lead_email: Optional[str], tag_id: Optional[str], page: int, limit: int, as_json: bool) -> None:
+def campaigns_list(status: Optional[str], lead_email: Optional[str], tag_id: Optional[str], search: Optional[str], page: int, limit: int, as_json: bool) -> None:
     """List campaigns."""
     client = get_client()
     extra = {"tag_id": tag_id} if tag_id else {}
+    if search:
+        extra["search"] = search
     try:
         result = client.campaigns.list(page=page, page_size=limit, status=status, lead_email=lead_email, **extra)
     except FoxReachError as e:
@@ -69,7 +72,7 @@ def campaigns_count(as_json: bool) -> None:
         print_json(result)
         return
     click.echo(f"Total: {result.get('total', 0)}  Active: {result.get('active', 0)}")
-    for k, v in (result.get("byStatus") or {}).items():
+    for k, v in (result.get("by_status") or {}).items():
         click.echo(f"  {k}: {v}")
 
 
@@ -151,6 +154,7 @@ def campaigns_create(
 @click.option("--name", default=None, help="Campaign name")
 @click.option("--timezone", default=None, help="IANA timezone")
 @click.option("--daily-limit", default=None, type=int, help="Max emails per day")
+@click.option("--sending-days", default=None, help="Comma-separated days, 0=Sunday ... 6=Saturday (e.g. 1,2,3,4,5)")
 @click.option("--start-hour", default=None, type=int, help="Sending start hour")
 @click.option("--end-hour", default=None, type=int, help="Sending end hour")
 @click.option("--esp-matching/--no-esp-matching", default=None, help="Send first emails from a mailbox on the recipient's provider")
@@ -163,6 +167,7 @@ def campaigns_update(
     name: Optional[str],
     timezone: Optional[str],
     daily_limit: Optional[int],
+    sending_days: Optional[str],
     start_hour: Optional[int],
     end_hour: Optional[int],
     esp_matching: Optional[bool],
@@ -171,12 +176,18 @@ def campaigns_update(
     track_clicks: Optional[bool],
     as_json: bool,
 ) -> None:
-    """Update a campaign."""
+    """Update a campaign. An active campaign must be paused first."""
     client = get_client()
+    try:
+        days = [int(d) for d in sending_days.split(",") if d.strip()] if sending_days else None
+    except ValueError:
+        print_error("--sending-days takes comma-separated numbers 0-6 (0=Sunday).")
+        sys.exit(1)
     try:
         campaign = client.campaigns.update(campaign_id, CampaignUpdate(
             name=name,
             timezone=timezone,
+            sending_days=days,
             daily_limit=daily_limit,
             sending_start_hour=start_hour,
             sending_end_hour=end_hour,
@@ -212,7 +223,7 @@ def campaigns_delete(campaign_id: str) -> None:
 @campaigns.command("start")
 @click.argument("campaign_id")
 def campaigns_start(campaign_id: str) -> None:
-    """Start a campaign."""
+    """Start a campaign. It needs a sequence step and an email account."""
     client = get_client()
     try:
         campaign = client.campaigns.start(campaign_id)
@@ -328,7 +339,7 @@ def campaigns_list_leads(campaign_id: str, tags: Optional[str], tag_match: Optio
     if not data:
         click.echo("No leads found.")
         return
-    print_table(data, ["ID", "Email", "Status"], {"ID": "id", "Email": "email", "Status": "status"})
+    print_table(data, ["Lead ID", "Email", "Status"], {"Lead ID": "lead_id", "Email": "email", "Status": "status"})
 
 
 @campaigns.command("leads-export")
@@ -372,7 +383,7 @@ def campaigns_list_accounts(campaign_id: str, as_json: bool) -> None:
     if not data:
         click.echo("No accounts found.")
         return
-    print_table(data, ["ID", "Email"], {"ID": "id", "Email": "email"})
+    print_table(data, ["Account ID", "Email"], {"Account ID": "account_id", "Email": "email"})
 
 
 @campaigns.command("esp-mix")
@@ -540,7 +551,7 @@ def campaigns_move_leads(campaign_id: str, to_campaign_id: str, lead_ids: str, y
 
 @campaigns.command("activity")
 @click.argument("campaign_id")
-@click.option("--type", "event_type", default=None, help="Comma-separated: sent, reply, open, bounce, click, error")
+@click.option("--type", "event_type", default=None, help="Comma-separated: sent, reply, open, bounce, delay, click, error")
 @click.option("--account-id", default=None)
 @click.option("--step", default=None, help="Comma-separated step numbers")
 @click.option("--search", default=None)
